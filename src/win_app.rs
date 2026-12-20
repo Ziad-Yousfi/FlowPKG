@@ -251,10 +251,17 @@ struct AppState {
     open_btn_hover: bool,
     about_btn_rect: Rect,
     about_btn_hover: bool,
+    about_open: bool,
+    about_panel_rect: Rect,
     update_btn_rect: Rect,
     update_btn_hover: bool,
     github_btn_rect: Rect,
     github_btn_hover: bool,
+    star_toast_visible: bool,
+    star_btn_rect: Rect,
+    star_btn_hover: bool,
+    star_dismiss_rect: Rect,
+    star_dismiss_hover: bool,
 
     // Défilement de la table des paramètres
     table_clip_rect: Rect,
@@ -294,10 +301,17 @@ impl AppState {
             open_btn_hover: false,
             about_btn_rect: Rect::default(),
             about_btn_hover: false,
+            about_open: false,
+            about_panel_rect: Rect::default(),
             update_btn_rect: Rect::default(),
             update_btn_hover: false,
             github_btn_rect: Rect::default(),
             github_btn_hover: false,
+            star_toast_visible: !(star_prompt_done() || star_prompt_dismissed()),
+            star_btn_rect: Rect::default(),
+            star_btn_hover: false,
+            star_dismiss_rect: Rect::default(),
+            star_dismiss_hover: false,
             table_clip_rect: Rect::default(),
             scroll_y: 0.0,
             max_scroll_y: 0.0,
@@ -388,21 +402,13 @@ impl AppState {
         let btn_h = 30.0 * scale;
         let open_w = 114.0 * scale;
         let about_w = 74.0 * scale;
-        let update_w = 118.0 * scale;
-        let github_w = 84.0 * scale;
         let gap = 6.0 * scale;
         let mut right = wf - pad_x - 6.0 * scale;
         let open_rect = Rect::new(right - open_w, pad_y + (top_bar_h - btn_h) * 0.5, open_w, btn_h);
         right -= open_w + gap;
-        let github_rect = Rect::new(right - github_w, pad_y + (top_bar_h - btn_h) * 0.5, github_w, btn_h);
-        right -= github_w + gap;
-        let update_rect = Rect::new(right - update_w, pad_y + (top_bar_h - btn_h) * 0.5, update_w, btn_h);
-        right -= update_w + gap;
         let about_rect = Rect::new(right - about_w, pad_y + (top_bar_h - btn_h) * 0.5, about_w, btn_h);
 
         self.open_btn_rect = open_rect;
-        self.github_btn_rect = github_rect;
-        self.update_btn_rect = update_rect;
         self.about_btn_rect = about_rect;
         let btn_rect = open_rect;
 
@@ -428,12 +434,6 @@ impl AppState {
         let about_fill = if self.about_btn_hover { BLUE_ACCENT_HOVER } else { BLUE_ACCENT };
         canvas.fill_rounded_rect(self.about_btn_rect, 8.0 * scale, about_fill);
         canvas.stroke_rounded_rect(self.about_btn_rect, 8.0 * scale, 1.0 * scale, Rgba::new(0, 162, 255, 77));
-        let upd_fill = if self.update_btn_hover { BLUE_ACCENT_HOVER } else { BLUE_ACCENT };
-        canvas.fill_rounded_rect(self.update_btn_rect, 8.0 * scale, upd_fill);
-        canvas.stroke_rounded_rect(self.update_btn_rect, 8.0 * scale, 1.0 * scale, Rgba::new(0, 162, 255, 77));
-        let gh_fill = if self.github_btn_hover { BLUE_ACCENT_HOVER } else { BLUE_ACCENT };
-        canvas.fill_rounded_rect(self.github_btn_rect, 8.0 * scale, gh_fill);
-        canvas.stroke_rounded_rect(self.github_btn_rect, 8.0 * scale, 1.0 * scale, Rgba::new(0, 162, 255, 77));
 
         // Zone principale sous la barre supérieure
         let content_y = pad_y + top_bar_h + 10.0 * scale;
@@ -467,7 +467,6 @@ impl AppState {
             }
 
             // ── Passe 2 (Drop zone) : texte GDI ──
-            let mem_dc = self.surface.mem_dc;
             draw_text_gdi(
                 mem_dc,
                 self.fonts.logo_16,
@@ -487,8 +486,6 @@ impl AppState {
                 &mut self.utf16_buf,
             );
             draw_text_gdi(mem_dc, self.fonts.button_12, TEXT_PRIMARY, self.about_btn_rect, "About", DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
-            draw_text_gdi(mem_dc, self.fonts.button_12, TEXT_PRIMARY, self.update_btn_rect, "Check updates", DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
-            draw_text_gdi(mem_dc, self.fonts.button_12, TEXT_PRIMARY, self.github_btn_rect, "GitHub", DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
 
             if let Some((msg, _)) = &self.error {
                 draw_text_gdi(
@@ -529,6 +526,56 @@ impl AppState {
                     DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
                     &mut self.utf16_buf,
                 );
+            }
+
+
+            // ── Overlays : panneau About et toast etoile ──
+            if self.about_open {
+                let panel_w = 230.0 * scale;
+                let panel_h = 150.0 * scale;
+                let panel_x = wf - pad_x - panel_w;
+                let panel_y = pad_y + top_bar_h + 4.0 * scale;
+                let panel = Rect::new(panel_x, panel_y, panel_w, panel_h);
+                self.about_panel_rect = panel;
+                canvas.fill_rounded_rect(panel, 12.0 * scale, Rgba::new(8, 12, 28, 220));
+                canvas.stroke_rounded_rect(panel, 12.0 * scale, 1.0 * scale, Rgba::new(0, 162, 255, 77));
+                draw_text_gdi(mem_dc, self.fonts.logo_16, TEXT_PRIMARY, Rect::new(panel.x + 12.0*scale, panel.y + 8.0*scale, panel.w - 24.0*scale, 20.0*scale), "FlowPKG (AeroPKG)", DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
+                draw_text_gdi(mem_dc, self.fonts.body_13, TEXT_SECONDARY, Rect::new(panel.x + 12.0*scale, panel.y + 32.0*scale, panel.w - 24.0*scale, 18.0*scale), &format!("Version: {}", env!("CARGO_PKG_VERSION")), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
+                draw_text_gdi(mem_dc, self.fonts.body_13, TEXT_SECONDARY, Rect::new(panel.x + 12.0*scale, panel.y + 52.0*scale, panel.w - 24.0*scale, 18.0*scale), "Author: Ziad Yousfi", DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
+                let ub = Rect::new(panel.x + 12.0*scale, panel.y + 80.0*scale, panel.w - 24.0*scale, 26.0*scale);
+                self.update_btn_rect = ub;
+                let gb = Rect::new(panel.x + 12.0*scale, panel.y + 112.0*scale, panel.w - 24.0*scale, 26.0*scale);
+                self.github_btn_rect = gb;
+                let uf = if self.update_btn_hover { BLUE_ACCENT_HOVER } else { BLUE_ACCENT };
+                canvas.fill_rounded_rect(ub, 8.0*scale, uf);
+                canvas.stroke_rounded_rect(ub, 8.0*scale, 1.0*scale, Rgba::new(0,162,255,77));
+                draw_text_gdi(mem_dc, self.fonts.button_12, TEXT_PRIMARY, ub, "Check updates", DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
+                let gf = if self.github_btn_hover { BLUE_ACCENT_HOVER } else { BLUE_ACCENT };
+                canvas.fill_rounded_rect(gb, 8.0*scale, gf);
+                canvas.stroke_rounded_rect(gb, 8.0*scale, 1.0*scale, Rgba::new(0,162,255,77));
+                draw_text_gdi(mem_dc, self.fonts.button_12, TEXT_PRIMARY, gb, "GitHub", DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
+            }
+            if self.star_toast_visible {
+                let tw = 270.0 * scale;
+                let th = 86.0 * scale;
+                let tx = wf - pad_x - tw;
+                let ty = hf - pad_y - th;
+                let toast = Rect::new(tx, ty, tw, th);
+                canvas.fill_rounded_rect(toast, 12.0 * scale, Rgba::new(8, 12, 28, 230));
+                canvas.stroke_rounded_rect(toast, 12.0 * scale, 1.0 * scale, Rgba::new(0, 162, 255, 77));
+                draw_text_gdi(mem_dc, self.fonts.body_13, TEXT_PRIMARY, Rect::new(toast.x + 12.0*scale, toast.y + 8.0*scale, toast.w - 24.0*scale, 18.0*scale), "Enjoying FlowPKG? Star on GitHub!", DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
+                let sb = Rect::new(toast.x + 12.0*scale, toast.y + 40.0*scale, 90.0*scale, 28.0*scale);
+                self.star_btn_rect = sb;
+                let db = Rect::new(toast.x + 110.0*scale, toast.y + 40.0*scale, 100.0*scale, 28.0*scale);
+                self.star_dismiss_rect = db;
+                let sf = if self.star_btn_hover { BLUE_ACCENT_HOVER } else { BLUE_ACCENT };
+                canvas.fill_rounded_rect(sb, 8.0*scale, sf);
+                canvas.stroke_rounded_rect(sb, 8.0*scale, 1.0*scale, Rgba::new(0,162,255,77));
+                draw_text_gdi(mem_dc, self.fonts.button_12, TEXT_PRIMARY, sb, "Star", DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
+                let df = if self.star_dismiss_hover { Rgba::new(60,60,80,255) } else { Rgba::new(40,40,60,255) };
+                canvas.fill_rounded_rect(db, 8.0*scale, df);
+                canvas.stroke_rounded_rect(db, 8.0*scale, 1.0*scale, Rgba::new(0,162,255,77));
+                draw_text_gdi(mem_dc, self.fonts.button_12, TEXT_PRIMARY, db, "Don't ask", DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
             }
 
             BitBlt(paint_dc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
@@ -878,8 +925,6 @@ impl AppState {
             &mut self.utf16_buf,
         );
         draw_text_gdi(mem_dc, self.fonts.button_12, TEXT_PRIMARY, self.about_btn_rect, "About", DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
-        draw_text_gdi(mem_dc, self.fonts.button_12, TEXT_PRIMARY, self.update_btn_rect, "Check updates", DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
-        draw_text_gdi(mem_dc, self.fonts.button_12, TEXT_PRIMARY, self.github_btn_rect, "GitHub", DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
 
         draw_text_gdi(
             mem_dc,
@@ -1039,6 +1084,56 @@ impl AppState {
                 );
             }
         }
+
+
+            // ── Overlays : panneau About et toast etoile ──
+            if self.about_open {
+                let panel_w = 230.0 * scale;
+                let panel_h = 150.0 * scale;
+                let panel_x = wf - pad_x - panel_w;
+                let panel_y = pad_y + top_bar_h + 4.0 * scale;
+                let panel = Rect::new(panel_x, panel_y, panel_w, panel_h);
+                self.about_panel_rect = panel;
+                canvas.fill_rounded_rect(panel, 12.0 * scale, Rgba::new(8, 12, 28, 220));
+                canvas.stroke_rounded_rect(panel, 12.0 * scale, 1.0 * scale, Rgba::new(0, 162, 255, 77));
+                draw_text_gdi(mem_dc, self.fonts.logo_16, TEXT_PRIMARY, Rect::new(panel.x + 12.0*scale, panel.y + 8.0*scale, panel.w - 24.0*scale, 20.0*scale), "FlowPKG (AeroPKG)", DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
+                draw_text_gdi(mem_dc, self.fonts.body_13, TEXT_SECONDARY, Rect::new(panel.x + 12.0*scale, panel.y + 32.0*scale, panel.w - 24.0*scale, 18.0*scale), &format!("Version: {}", env!("CARGO_PKG_VERSION")), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
+                draw_text_gdi(mem_dc, self.fonts.body_13, TEXT_SECONDARY, Rect::new(panel.x + 12.0*scale, panel.y + 52.0*scale, panel.w - 24.0*scale, 18.0*scale), "Author: Ziad Yousfi", DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
+                let ub = Rect::new(panel.x + 12.0*scale, panel.y + 80.0*scale, panel.w - 24.0*scale, 26.0*scale);
+                self.update_btn_rect = ub;
+                let gb = Rect::new(panel.x + 12.0*scale, panel.y + 112.0*scale, panel.w - 24.0*scale, 26.0*scale);
+                self.github_btn_rect = gb;
+                let uf = if self.update_btn_hover { BLUE_ACCENT_HOVER } else { BLUE_ACCENT };
+                canvas.fill_rounded_rect(ub, 8.0*scale, uf);
+                canvas.stroke_rounded_rect(ub, 8.0*scale, 1.0*scale, Rgba::new(0,162,255,77));
+                draw_text_gdi(mem_dc, self.fonts.button_12, TEXT_PRIMARY, ub, "Check updates", DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
+                let gf = if self.github_btn_hover { BLUE_ACCENT_HOVER } else { BLUE_ACCENT };
+                canvas.fill_rounded_rect(gb, 8.0*scale, gf);
+                canvas.stroke_rounded_rect(gb, 8.0*scale, 1.0*scale, Rgba::new(0,162,255,77));
+                draw_text_gdi(mem_dc, self.fonts.button_12, TEXT_PRIMARY, gb, "GitHub", DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
+            }
+            if self.star_toast_visible {
+                let tw = 270.0 * scale;
+                let th = 86.0 * scale;
+                let tx = wf - pad_x - tw;
+                let ty = hf - pad_y - th;
+                let toast = Rect::new(tx, ty, tw, th);
+                canvas.fill_rounded_rect(toast, 12.0 * scale, Rgba::new(8, 12, 28, 230));
+                canvas.stroke_rounded_rect(toast, 12.0 * scale, 1.0 * scale, Rgba::new(0, 162, 255, 77));
+                draw_text_gdi(mem_dc, self.fonts.body_13, TEXT_PRIMARY, Rect::new(toast.x + 12.0*scale, toast.y + 8.0*scale, toast.w - 24.0*scale, 18.0*scale), "Enjoying FlowPKG? Star on GitHub!", DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
+                let sb = Rect::new(toast.x + 12.0*scale, toast.y + 40.0*scale, 90.0*scale, 28.0*scale);
+                self.star_btn_rect = sb;
+                let db = Rect::new(toast.x + 110.0*scale, toast.y + 40.0*scale, 100.0*scale, 28.0*scale);
+                self.star_dismiss_rect = db;
+                let sf = if self.star_btn_hover { BLUE_ACCENT_HOVER } else { BLUE_ACCENT };
+                canvas.fill_rounded_rect(sb, 8.0*scale, sf);
+                canvas.stroke_rounded_rect(sb, 8.0*scale, 1.0*scale, Rgba::new(0,162,255,77));
+                draw_text_gdi(mem_dc, self.fonts.button_12, TEXT_PRIMARY, sb, "Star", DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
+                let df = if self.star_dismiss_hover { Rgba::new(60,60,80,255) } else { Rgba::new(40,40,60,255) };
+                canvas.fill_rounded_rect(db, 8.0*scale, df);
+                canvas.stroke_rounded_rect(db, 8.0*scale, 1.0*scale, Rgba::new(0,162,255,77));
+                draw_text_gdi(mem_dc, self.fonts.button_12, TEXT_PRIMARY, db, "Don't ask", DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
+            }
 
         RestoreDC(mem_dc, saved);
         BitBlt(paint_dc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
@@ -1531,15 +1626,20 @@ unsafe extern "system" fn wnd_proc(
             let my = hiword_i16(lparam);
             let hover_open = state.open_btn_rect.contains(mx, my);
             let hover_about = state.about_btn_rect.contains(mx, my);
-            let hover_update = state.update_btn_rect.contains(mx, my);
-            let hover_github = state.github_btn_rect.contains(mx, my);
+            let hover_upd = state.about_open && state.update_btn_rect.contains(mx, my);
+            let hover_gh = state.about_open && state.github_btn_rect.contains(mx, my);
+            let hover_star = state.star_toast_visible && state.star_btn_rect.contains(mx, my);
+            let hover_dismiss = state.star_toast_visible && state.star_dismiss_rect.contains(mx, my);
             if hover_open != state.open_btn_hover || hover_about != state.about_btn_hover
-                || hover_update != state.update_btn_hover || hover_github != state.github_btn_hover
+                || hover_upd != state.update_btn_hover || hover_gh != state.github_btn_hover
+                || hover_star != state.star_btn_hover || hover_dismiss != state.star_dismiss_hover
             {
                 state.open_btn_hover = hover_open;
                 state.about_btn_hover = hover_about;
-                state.update_btn_hover = hover_update;
-                state.github_btn_hover = hover_github;
+                state.update_btn_hover = hover_upd;
+                state.github_btn_hover = hover_gh;
+                state.star_btn_hover = hover_star;
+                state.star_dismiss_hover = hover_dismiss;
                 InvalidateRect(hwnd, null(), 0);
             }
             if state.dragging_thumb && state.max_scroll_y > 0.0 {
@@ -1557,7 +1657,7 @@ unsafe extern "system" fn wnd_proc(
 
         WM_SETCURSOR => {
             if (lparam & 0xFFFF) as u32 == HTCLIENT
-                && (state.open_btn_hover || state.about_btn_hover || state.update_btn_hover || state.github_btn_hover)
+                && (state.open_btn_hover || state.about_btn_hover || state.update_btn_hover || state.github_btn_hover || state.star_btn_hover || state.star_dismiss_hover)
             {
                 SetCursor(LoadCursorW(null_mut(), IDC_HAND));
                 return 1;
@@ -1569,22 +1669,9 @@ unsafe extern "system" fn wnd_proc(
             let mx = loword_i16(lparam);
             let my = hiword_i16(lparam);
             if state.about_btn_rect.contains(mx, my) {
-                state.dialog_open = true;
-                let text = format!(
-                    "FlowPKG (AeroPKG) - PS4 Package Viewer
-
-Version: {}
-Author: Ziad Yousfi
-
-https://github.com/Ziad-Yousfi/FlowPKG",
-                    env!("CARGO_PKG_VERSION")
-                );
-                unsafe {
-                    MessageBoxW(hwnd, wide_cstr(&text).as_ptr(), wide_cstr("About FlowPKG").as_ptr(), MB_OK);
-                }
-                state.dialog_open = false;
+                state.about_open = !state.about_open;
                 InvalidateRect(hwnd, null(), 0);
-            } else if state.update_btn_rect.contains(mx, my) {
+            } else if state.about_open && state.update_btn_rect.contains(mx, my) {
                 state.dialog_open = true;
                 let hwnd_raw = hwnd as usize;
                 updater::spawn_check(move |result| {
@@ -1595,8 +1682,17 @@ https://github.com/Ziad-Yousfi/FlowPKG",
                 });
                 state.dialog_open = false;
                 InvalidateRect(hwnd, null(), 0);
-            } else if state.github_btn_rect.contains(mx, my) {
+            } else if state.about_open && state.github_btn_rect.contains(mx, my) {
                 let _ = Command::new("cmd").args(["/c", "start", "", "https://github.com/Ziad-Yousfi/FlowPKG"]).spawn();
+            } else if state.star_toast_visible && state.star_btn_rect.contains(mx, my) {
+                let _ = Command::new("cmd").args(["/c", "start", "", "https://github.com/Ziad-Yousfi/FlowPKG"]).spawn();
+                set_star_prompt("done");
+                state.star_toast_visible = false;
+                InvalidateRect(hwnd, null(), 0);
+            } else if state.star_toast_visible && state.star_dismiss_rect.contains(mx, my) {
+                set_star_prompt("dismissed");
+                state.star_toast_visible = false;
+                InvalidateRect(hwnd, null(), 0);
             } else if state.open_btn_rect.contains(mx, my) {
                 state.dialog_open = true;
                 if let Some(fp) = open_pkg_dialog(hwnd) {
@@ -1798,36 +1894,6 @@ pub fn run() {
         state.hwnd = hwnd;
 
         ShowWindow(hwnd, SW_SHOWDEFAULT);
-
-        // Popup demandant une etoile GitHub (une seule fois)
-        if !star_prompt_done() && !star_prompt_dismissed() {
-            let answer = unsafe {
-                MessageBoxW(
-                    hwnd,
-                    wide_cstr("Enjoying FlowPKG?
-
-Please star the project on GitHub to support it!").as_ptr(),
-                    wide_cstr("FlowPKG - Support the project").as_ptr(),
-                    MB_YESNO | MB_ICONQUESTION,
-                )
-            };
-            if answer == IDYES {
-                let _ = Command::new("cmd").args(["/c", "start", "", "https://github.com/Ziad-Yousfi/FlowPKG"]).spawn();
-                set_star_prompt("done");
-            } else {
-                let again = unsafe {
-                    MessageBoxW(
-                        hwnd,
-                        wide_cstr("Don't ask again?").as_ptr(),
-                        wide_cstr("FlowPKG").as_ptr(),
-                        MB_YESNO | MB_ICONQUESTION,
-                    )
-                };
-                if again == IDYES {
-                    set_star_prompt("dismissed");
-                }
-            }
-        }
 
         // Vérification des mises à jour au démarrage (dans un fil de fond)
         let hwnd_raw = hwnd as usize;

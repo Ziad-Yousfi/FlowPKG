@@ -308,8 +308,12 @@ struct App {
     max_scroll_y: f32,
     open_btn: Rect,
     about_btn: Rect,
+    about_open: bool,
     update_btn: Rect,
     github_btn: Rect,
+    star_toast_visible: bool,
+    star_btn: Rect,
+    star_dismiss: Rect,
     scroll_track: Rect,
     scroll_thumb: Rect,
     dragging_thumb: bool,
@@ -347,8 +351,12 @@ impl App {
             max_scroll_y: 0.0,
             open_btn: Rect::default(),
             about_btn: Rect::default(),
+            about_open: false,
             update_btn: Rect::default(),
             github_btn: Rect::default(),
+            star_toast_visible: !(star_prompt_done() || star_prompt_dismissed()),
+            star_btn: Rect::default(),
+            star_dismiss: Rect::default(),
             scroll_track: Rect::default(),
             scroll_thumb: Rect::default(),
             dragging_thumb: false,
@@ -483,22 +491,14 @@ impl App {
         let btn_h = 30.0;
         let open_w = 114.0;
         let about_w = 74.0;
-        let update_w = 118.0;
-        let github_w = 84.0;
         let gap = 6.0;
         let mut right = wf - pad_x - 6.0;
         let open_rect = Rect::new(right - open_w, pad_y + (top_bar_h - btn_h) * 0.5, open_w, btn_h);
         right -= open_w + gap;
-        let github_rect = Rect::new(right - github_w, pad_y + (top_bar_h - btn_h) * 0.5, github_w, btn_h);
-        right -= github_w + gap;
-        let update_rect = Rect::new(right - update_w, pad_y + (top_bar_h - btn_h) * 0.5, update_w, btn_h);
-        right -= update_w + gap;
         let about_rect = Rect::new(right - about_w, pad_y + (top_bar_h - btn_h) * 0.5, about_w, btn_h);
 
         self.open_btn = open_rect;
         self.about_btn = about_rect;
-        self.update_btn = update_rect;
-        self.github_btn = github_rect;
         let btn_rect = open_rect;
 
         let hover_open = mouse.map(|(mx, my)| open_rect.contains(mx, my)).unwrap_or(false);
@@ -506,11 +506,9 @@ impl App {
         canvas.stroke_rounded_rect(open_rect, 8.0, 1.0, Rgba::new(0, 162, 255, 77));
         canvas.draw_folder_icon(open_rect.x + 14.0, open_rect.y + (open_rect.h - 12.0) * 0.5, 12.0, TEXT_PRIMARY);
 
-        for (r, label) in [(about_rect, "about"), (update_rect, "update"), (github_rect, "github")] {
-            let hov = mouse.map(|(mx, my)| r.contains(mx, my)).unwrap_or(false);
-            canvas.fill_rounded_rect(r, 8.0, if hov { BLUE_ACCENT_HOVER } else { BLUE_ACCENT });
-            canvas.stroke_rounded_rect(r, 8.0, 1.0, Rgba::new(0, 162, 255, 77));
-        }
+        let hover_about = mouse.map(|(mx, my)| about_rect.contains(mx, my)).unwrap_or(false);
+        canvas.fill_rounded_rect(about_rect, 8.0, if hover_about { BLUE_ACCENT_HOVER } else { BLUE_ACCENT });
+        canvas.stroke_rounded_rect(about_rect, 8.0, 1.0, Rgba::new(0, 162, 255, 77));
 
         let content_y = pad_y + top_bar_h + 10.0;
         let content_rect = Rect::new(
@@ -551,9 +549,8 @@ impl App {
                 Align::Center,
                 None,
             );
-            for (r, t) in [(self.about_btn, "About"), (self.update_btn, "Check updates"), (self.github_btn, "GitHub")] {
-                draw_line_vcenter(&mut fonts.button, &mut canvas, r, t, TEXT_PRIMARY, Align::Center, None);
-            }
+            draw_line_vcenter(&mut fonts.button, &mut canvas, self.about_btn, "About", TEXT_PRIMARY, Align::Center, None);
+
 
             if let Some(msg) = &self.error {
                 draw_line_vcenter(
@@ -596,6 +593,50 @@ impl App {
                     None,
                 );
             }
+
+        // Overlays : panneau About et toast etoile
+        if self.about_open {
+            let panel_w = 230.0;
+            let panel_h = 150.0;
+            let panel_x = wf - pad_x - panel_w;
+            let panel_y = pad_y + top_bar_h + 4.0;
+            let panel = Rect::new(panel_x, panel_y, panel_w, panel_h);
+            canvas.fill_rounded_rect(panel, 12.0, Rgba::new(8, 12, 28, 220));
+            canvas.stroke_rounded_rect(panel, 12.0, 1.0, Rgba::new(0, 162, 255, 77));
+            draw_line_vcenter(&mut fonts.logo, &mut canvas, Rect::new(panel.x + 12.0, panel.y + 8.0, panel.w - 24.0, 20.0), "FlowPKG (AeroPKG)", TEXT_PRIMARY, Align::Left, None);
+            draw_line_vcenter(&mut fonts.body, &mut canvas, Rect::new(panel.x + 12.0, panel.y + 32.0, panel.w - 24.0, 18.0), &format!("Version: {}", env!("CARGO_PKG_VERSION")), TEXT_SECONDARY, Align::Left, None);
+            draw_line_vcenter(&mut fonts.body, &mut canvas, Rect::new(panel.x + 12.0, panel.y + 52.0, panel.w - 24.0, 18.0), "Author: Ziad Yousfi", TEXT_SECONDARY, Align::Left, None);
+            let ub = Rect::new(panel.x + 12.0, panel.y + 80.0, panel.w - 24.0, 26.0);
+            self.update_btn = ub;
+            let gb = Rect::new(panel.x + 12.0, panel.y + 112.0, panel.w - 24.0, 26.0);
+            self.github_btn = gb;
+            canvas.fill_rounded_rect(ub, 8.0, BLUE_ACCENT);
+            canvas.stroke_rounded_rect(ub, 8.0, 1.0, Rgba::new(0, 162, 255, 77));
+            draw_line_vcenter(&mut fonts.button, &mut canvas, ub, "Check updates", TEXT_PRIMARY, Align::Center, None);
+            canvas.fill_rounded_rect(gb, 8.0, BLUE_ACCENT);
+            canvas.stroke_rounded_rect(gb, 8.0, 1.0, Rgba::new(0, 162, 255, 77));
+            draw_line_vcenter(&mut fonts.button, &mut canvas, gb, "GitHub", TEXT_PRIMARY, Align::Center, None);
+        }
+        if self.star_toast_visible {
+            let tw = 270.0;
+            let th = 86.0;
+            let tx = wf - pad_x - tw;
+            let ty = hf - pad_y - th;
+            let toast = Rect::new(tx, ty, tw, th);
+            canvas.fill_rounded_rect(toast, 12.0, Rgba::new(8, 12, 28, 230));
+            canvas.stroke_rounded_rect(toast, 12.0, 1.0, Rgba::new(0, 162, 255, 77));
+            draw_line_vcenter(&mut fonts.body, &mut canvas, Rect::new(toast.x + 12.0, toast.y + 8.0, toast.w - 24.0, 18.0), "Enjoying FlowPKG? Star on GitHub!", TEXT_PRIMARY, Align::Left, None);
+            let sb = Rect::new(toast.x + 12.0, toast.y + 40.0, 90.0, 28.0);
+            self.star_btn = sb;
+            let db = Rect::new(toast.x + 110.0, toast.y + 40.0, 100.0, 28.0);
+            self.star_dismiss = db;
+            canvas.fill_rounded_rect(sb, 8.0, BLUE_ACCENT);
+            canvas.stroke_rounded_rect(sb, 8.0, 1.0, Rgba::new(0, 162, 255, 77));
+            draw_line_vcenter(&mut fonts.button, &mut canvas, sb, "Star", TEXT_PRIMARY, Align::Center, None);
+            canvas.fill_rounded_rect(db, 8.0, Rgba::new(40, 40, 60, 255));
+            canvas.stroke_rounded_rect(db, 8.0, 1.0, Rgba::new(0, 162, 255, 77));
+            draw_line_vcenter(&mut fonts.button, &mut canvas, db, "Don't ask", TEXT_PRIMARY, Align::Center, None);
+        }
             return;
         }
 
@@ -617,9 +658,7 @@ impl App {
             Align::Center,
             None,
         );
-        for (r, t) in [(self.about_btn, "About"), (self.update_btn, "Check updates"), (self.github_btn, "GitHub")] {
-            draw_line_vcenter(&mut fonts.button, &mut canvas, r, t, TEXT_PRIMARY, Align::Center, None);
-        }
+        draw_line_vcenter(&mut fonts.button, &mut canvas, self.about_btn, "About", TEXT_PRIMARY, Align::Center, None);
 
         let info = self.info.as_ref().unwrap();
 
@@ -1080,33 +1119,6 @@ pub fn run() {
     };
     window.set_target_fps(5);
 
-    // Popup demandant une etoile GitHub (une seule fois)
-    if !star_prompt_done() && !star_prompt_dismissed() {
-        let answer = rfd::MessageDialog::new()
-            .set_title("FlowPKG - Support the project")
-            .set_description("Enjoying FlowPKG?
-
-Please star the project on GitHub to support it!")
-            .set_buttons(rfd::MessageButtons::YesNo)
-            .show();
-        if matches!(answer, rfd::MessageDialogResult::Yes) {
-            let _ = std::process::Command::new("sh")
-                .arg("-c")
-                .arg("xdg-open https://github.com/Ziad-Yousfi/FlowPKG >/dev/null 2>&1 || open https://github.com/Ziad-Yousfi/FlowPKG")
-                .spawn();
-            set_star_prompt("done");
-        } else {
-            let again = rfd::MessageDialog::new()
-                .set_title("FlowPKG")
-                .set_description("Don't ask again?")
-                .set_buttons(rfd::MessageButtons::YesNo)
-                .show();
-            if matches!(again, rfd::MessageDialogResult::Yes) {
-                set_star_prompt("dismissed");
-            }
-        }
-    }
-
     let mut buffer = vec![0u32; w * h];
     while window.is_open() && !window.is_key_down(Key::Escape) {
         let (nw, nh) = window.get_size();
@@ -1121,19 +1133,34 @@ Please star the project on GitHub to support it!")
         if let Some((mx, my)) = mouse {
             if left_down && !app.prev_mouse_down {
                 if app.about_btn.contains(mx, my) {
-                    rfd::MessageDialog::new()
-                        .set_title("About FlowPKG")
-                        .set_description(&format!(
-                            "FlowPKG (AeroPKG) - PS4 Package Viewer
-
-Version: {}
-Author: Ziad Yousfi
-
-https://github.com/Ziad-Yousfi/FlowPKG",
-                            env!("CARGO_PKG_VERSION")
-                        ))
-                        .set_buttons(rfd::MessageButtons::Ok)
-                        .show();
+                    app.about_open = !app.about_open;
+                } else if app.about_open && app.update_btn.contains(mx, my) {
+                    if !app.update_busy {
+                        app.update_busy = true;
+                        let tx = app.update_tx.clone();
+                        std::thread::spawn(move || {
+                            if let Ok(Some(info)) = updater_unix::check_latest() {
+                                let _ = tx.send(UpdateEvent::Available(info));
+                            } else {
+                                let _ = tx.send(UpdateEvent::UpToDate);
+                            }
+                        });
+                    }
+                } else if app.about_open && app.github_btn.contains(mx, my) {
+                    let _ = std::process::Command::new("sh")
+                        .arg("-c")
+                        .arg("xdg-open https://github.com/Ziad-Yousfi/FlowPKG >/dev/null 2>&1 || open https://github.com/Ziad-Yousfi/FlowPKG")
+                        .spawn();
+                } else if app.star_toast_visible && app.star_btn.contains(mx, my) {
+                    let _ = std::process::Command::new("sh")
+                        .arg("-c")
+                        .arg("xdg-open https://github.com/Ziad-Yousfi/FlowPKG >/dev/null 2>&1 || open https://github.com/Ziad-Yousfi/FlowPKG")
+                        .spawn();
+                    set_star_prompt("done");
+                    app.star_toast_visible = false;
+                } else if app.star_toast_visible && app.star_dismiss.contains(mx, my) {
+                    set_star_prompt("dismissed");
+                    app.star_toast_visible = false;
                 } else if app.update_btn.contains(mx, my) {
                     if !app.update_busy {
                         app.update_busy = true;

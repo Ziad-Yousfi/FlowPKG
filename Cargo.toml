@@ -1,6 +1,6 @@
 [package]
 name = "flowpkg"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2021"
 description = "FlowPKG (AeroPKG) — PS4 Package Viewer"
 license = "MIT"

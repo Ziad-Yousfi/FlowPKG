@@ -461,7 +461,7 @@ dependencies = [
 
 [[package]]
 name = "flowpkg"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "flate2",
  "fontdue",

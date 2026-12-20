@@ -1,0 +1,8 @@
+/target
+/vendor
+/build-dir
+/repo
+/staging
+*.flatpak
+FlowPKG-*.tar.gz
+FlowPKG-*.zip

@@ -1,0 +1,36 @@
+[package]
+name = "flowpkg"
+version = "1.0.1"
+edition = "2021"
+description = "FlowPKG (AeroPKG) — PS4 Package Viewer"
+license = "MIT"
+
+[features]
+# Force l'interface portable (minifb) même sous Windows, pour les tests.
+portable = []
+
+[dependencies]
+png = "0.18"
+fontdue = "0.9"
+minifb = { version = "0.27", default-features = false, features = ["x11"] }
+rfd = "0.15"
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[lints.cargo]
+# minifb/fontdue/rfd ne servent que hors Windows (ou avec la feature portable).
+unused_dependencies = "allow"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

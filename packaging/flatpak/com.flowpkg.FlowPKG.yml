@@ -1,0 +1,31 @@
+app-id: com.flowpkg.FlowPKG
+runtime: org.freedesktop.Platform
+runtime-version: '23.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: flowpkg
+finish-args:
+  - --share=ipc
+  - --socket=x11
+  - --socket=wayland
+  - --filesystem=home
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+modules:
+  - name: flowpkg
+    buildsystem: simple
+    build-commands:
+      - cargo build --release --offline
+      - install -Dm755 target/release/flowpkg /app/bin/flowpkg
+      - install -Dm644 assets/linux/com.flowpkg.FlowPKG.desktop /app/share/applications/com.flowpkg.FlowPKG.desktop
+      - install -Dm644 assets/icon_256.png /app/share/icons/hicolor/256x256/apps/com.flowpkg.FlowPKG.png
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - .git
+          - target
+          - dist
+          - build-dir
+          - repo

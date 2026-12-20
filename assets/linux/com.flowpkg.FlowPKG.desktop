@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=FlowPKG
+Comment=PS4 Package Viewer
+Exec=flowpkg %f
+Icon=com.flowpkg.FlowPKG
+Terminal=false
+Categories=Utility;
+MimeType=application/x-ps4-pkg;

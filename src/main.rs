@@ -18,6 +18,8 @@ mod updater;
 mod win_app;
 #[cfg(any(not(windows), feature = "portable"))]
 mod portable;
+#[cfg(any(not(windows), feature = "portable"))]
+mod updater_unix;
 
 fn main() {
     #[cfg(all(windows, not(feature = "portable")))]

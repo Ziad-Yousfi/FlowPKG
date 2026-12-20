@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
 use fontdue::{Font, FontSettings};
@@ -15,6 +16,7 @@ use minifb::{Key, MouseButton, MouseMode, Window, WindowOptions};
 use crate::pkg_parser::{format_file_size, PKGInfo, PKGParser};
 use crate::render::{decode_png_icon, Canvas, DecodedIcon, FlowScratch, Particle, Rect, Rgba};
 use crate::sfo_parser::SfoValue;
+use crate::updater_unix;
 
 const BG_DEEP_BLUE: Rgba = Rgba::rgb(0, 48, 135);
 const BLUE_ACCENT: Rgba = Rgba::rgb(0, 112, 209);
@@ -280,6 +282,11 @@ fn dash(s: &str) -> &str {
     if s.is_empty() { "—" } else { s }
 }
 
+enum UpdateEvent {
+    Available(updater_unix::UpdateInfo),
+    Finished(Result<String, String>),
+}
+
 // ─── État de l'application ────────────────────────────────────────────────────
 
 struct App {
@@ -305,10 +312,21 @@ struct App {
     drag_start_y: f32,
     drag_start_scroll: f32,
     prev_mouse_down: bool,
+
+    update_tx: Sender<UpdateEvent>,
+    update_rx: Receiver<UpdateEvent>,
+    update_busy: bool,
 }
 
 impl App {
     fn new() -> Self {
+        let (update_tx, update_rx) = mpsc::channel();
+        let tx_check = update_tx.clone();
+        std::thread::spawn(move || {
+            if let Ok(Some(info)) = updater_unix::check_latest() {
+                let _ = tx_check.send(UpdateEvent::Available(info));
+            }
+        });
         Self {
             parser: PKGParser::new(),
             info: None,
@@ -330,6 +348,61 @@ impl App {
             drag_start_y: 0.0,
             drag_start_scroll: 0.0,
             prev_mouse_down: false,
+            update_tx,
+            update_rx,
+            update_busy: false,
+        }
+    }
+
+    fn poll_updates(&mut self) {
+        while let Ok(ev) = self.update_rx.try_recv() {
+            match ev {
+                UpdateEvent::Available(info) => {
+                    if self.update_busy {
+                        continue;
+                    }
+                    let text = format!(
+                        "Une nouvelle version de FlowPKG est disponible : {}\n\nVersion actuelle : {}\n\nVoulez-vous la télécharger et l'installer maintenant ?",
+                        info.version,
+                        env!("CARGO_PKG_VERSION")
+                    );
+                    let answer = rfd::MessageDialog::new()
+                        .set_level(rfd::MessageLevel::Info)
+                        .set_title("FlowPKG — Mise à jour")
+                        .set_description(text)
+                        .set_buttons(rfd::MessageButtons::YesNo)
+                        .show();
+                    if matches!(answer, rfd::MessageDialogResult::Yes) {
+                        self.update_busy = true;
+                        let tx = self.update_tx.clone();
+                        std::thread::spawn(move || {
+                            let res = updater_unix::download_and_install(&info);
+                            let _ = tx.send(UpdateEvent::Finished(res));
+                        });
+                    }
+                }
+                UpdateEvent::Finished(res) => {
+                    self.update_busy = false;
+                    match res {
+                        Ok(msg) => {
+                            rfd::MessageDialog::new()
+                                .set_level(rfd::MessageLevel::Info)
+                                .set_title("FlowPKG — Mise à jour")
+                                .set_description(msg)
+                                .set_buttons(rfd::MessageButtons::Ok)
+                                .show();
+                        }
+                        Err(e) => {
+                            rfd::MessageDialog::new()
+                                .set_level(rfd::MessageLevel::Error)
+                                .set_title("FlowPKG — Mise à jour")
+                                .set_description(format!("Mise à jour impossible : {e}"))
+                                .set_buttons(rfd::MessageButtons::Ok)
+                                .show();
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -953,6 +1026,16 @@ pub fn run() {
     }
     let mut fonts = Fonts::new();
 
+    // Diagnostic : FLOWPKG_CHECK_UPDATE=1 flowpkg
+    if std::env::var_os("FLOWPKG_CHECK_UPDATE").is_some() {
+        match updater_unix::check_latest() {
+            Ok(Some(info)) => println!("update {} {}", info.version, info.download_url),
+            Ok(None) => println!("up to date"),
+            Err(e) => eprintln!("error: {e}"),
+        }
+        return;
+    }
+
     // Rendu hors écran pour vérifier l'interface sans fenêtre :
     // FLOWPKG_RENDER_FRAME=sortie.png flowpkg fichier.pkg
     if let Ok(out_path) = std::env::var("FLOWPKG_RENDER_FRAME") {
@@ -1034,6 +1117,7 @@ pub fn run() {
             }
         }
 
+        app.poll_updates();
         app.step_animation(w as f32, h as f32);
         app.render(&mut buffer, w as i32, h as i32, &mut fonts, mouse);
         if window.update_with_buffer(&buffer, w, h).is_err() {

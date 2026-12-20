@@ -117,7 +117,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-13, macos-latest]
+        runner: [macos-15-intel, macos-latest]
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout
@@ -146,7 +146,8 @@ jobs:
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
           cp target/release/flowpkg "$APP/Contents/MacOS/FlowPKG"
           cp assets/FlowPKG.icns "$APP/Contents/Resources/FlowPKG.icns"
-          sed "s/1\\.0\\.0/${VERSION}/g" packaging/macos/Info.plist > "$APP/Contents/Info.plist"
+          cp packaging/macos/Info.plist "$APP/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${VERSION}" -c "Set :CFBundleShortVersionString ${VERSION}" "$APP/Contents/Info.plist"
           codesign --force --deep --sign - "$APP" || true
           ARCH="$(uname -m)"
           zip -ry "FlowPKG-macOS-${ARCH}.zip" "$APP"

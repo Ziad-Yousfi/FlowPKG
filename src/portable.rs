@@ -431,18 +431,6 @@ impl App {
         }
     }
 
-    fn step_animation(&mut self, w: f32, h: f32) {
-        let now = Instant::now();
-        let dt = now.duration_since(self.last_tick).as_secs_f32().clamp(0.0, 0.25);
-        self.last_tick = now;
-        let ticks = dt / 0.04;
-        self.phase = (self.phase + 0.018 * ticks) % 628.0;
-        self.ensure_particles(w, h);
-        for (i, pt) in self.particles.iter_mut().enumerate() {
-            pt.move_particle(self.particles_w, self.particles_h, ticks, i + 1);
-        }
-    }
-
     fn render(
         &mut self,
         pixels: &mut [u32],
@@ -1041,7 +1029,6 @@ pub fn run() {
     if let Ok(out_path) = std::env::var("FLOWPKG_RENDER_FRAME") {
         let (w, h) = (1200i32, 750i32);
         let mut pixels = vec![0u32; (w * h) as usize];
-        app.step_animation(w as f32, h as f32);
         app.render(&mut pixels, w, h, &mut fonts, None);
         save_png(&out_path, &pixels, w as u32, h as u32);
         return;
@@ -1063,7 +1050,7 @@ pub fn run() {
             std::process::exit(1);
         }
     };
-    window.set_target_fps(25);
+    window.set_target_fps(5);
 
     let mut buffer = vec![0u32; w * h];
     while window.is_open() && !window.is_key_down(Key::Escape) {
@@ -1118,7 +1105,6 @@ pub fn run() {
         }
 
         app.poll_updates();
-        app.step_animation(w as f32, h as f32);
         app.render(&mut buffer, w as i32, h as i32, &mut fonts, mouse);
         if window.update_with_buffer(&buffer, w, h).is_err() {
             break;

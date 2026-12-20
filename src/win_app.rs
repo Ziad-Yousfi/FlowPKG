@@ -25,7 +25,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow,
-    DispatchMessageW, GetClientRect, GetMessageW, IsIconic, KillTimer, LoadCursorW, LoadImageW,
+    DispatchMessageW,     GetClientRect, GetForegroundWindow, GetMessageW, IsIconic, KillTimer, LoadCursorW, LoadImageW,
     PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW, SetCursor, SetTimer,
     SetWindowLongPtrW, GetWindowLongPtrW, ShowWindow, TranslateMessage, MessageBoxW,
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, HICON, HTCLIENT, ICON_BIG, ICON_SMALL,
@@ -49,7 +49,7 @@ const TEXT_SECONDARY: Rgba = Rgba::rgb(139, 146, 165);
 const RED_ERROR: Rgba = Rgba::rgb(239, 83, 80);
 
 const TIMER_ANIM_ID: usize = 1;
-const ANIM_INTERVAL_MS: u32 = 40; // ~25 FPS
+const ANIM_INTERVAL_MS: u32 = 1000; // timer léger : auto-masquage des erreurs
 
 // Messages privés pour la mise à jour (résultats renvoyés par les fils de fond)
 const WM_UPDATE_CHECKED: u32 = WM_APP + 1;
@@ -332,28 +332,6 @@ impl AppState {
             self.particles_w = w;
             self.particles_h = h;
             self.particles = (0..35).map(|i| Particle::new(w, h, i + 1)).collect();
-        }
-    }
-
-    fn step_animation(&mut self) {
-        let now = Instant::now();
-        let dt = now.duration_since(self.last_tick).as_secs_f32().clamp(0.0, 0.25);
-        self.last_tick = now;
-
-        let ticks = dt / 0.04;
-        self.phase = (self.phase + 0.018 * ticks) % 628.0;
-
-        let w = self.surface.width as f32;
-        let h = self.surface.height as f32;
-        self.ensure_particles(w, h);
-        for (i, pt) in self.particles.iter_mut().enumerate() {
-            pt.move_particle(self.particles_w, self.particles_h, ticks, i + 1);
-        }
-
-        if let Some((_, when)) = &self.error {
-            if when.elapsed() >= Duration::from_secs(4) {
-                self.error = None;
-            }
         }
     }
 
@@ -1487,8 +1465,16 @@ unsafe extern "system" fn wnd_proc(
 
         WM_TIMER => {
             if wparam == TIMER_ANIM_ID && !state.dialog_open && IsIconic(hwnd) == 0 {
-                state.step_animation();
-                InvalidateRect(hwnd, null(), 0);
+                let mut expired = false;
+                if let Some((_, when)) = &state.error {
+                    if when.elapsed() >= Duration::from_secs(4) {
+                        expired = true;
+                    }
+                }
+                if expired {
+                    state.error = None;
+                    InvalidateRect(hwnd, null(), 0);
+                }
             }
             0
         }

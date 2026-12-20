@@ -284,6 +284,7 @@ fn dash(s: &str) -> &str {
 
 enum UpdateEvent {
     Available(updater_unix::UpdateInfo),
+    UpToDate,
     Finished(Result<String, String>),
 }
 
@@ -306,6 +307,9 @@ struct App {
     scroll_y: f32,
     max_scroll_y: f32,
     open_btn: Rect,
+    about_btn: Rect,
+    update_btn: Rect,
+    github_btn: Rect,
     scroll_track: Rect,
     scroll_thumb: Rect,
     dragging_thumb: bool,
@@ -342,6 +346,9 @@ impl App {
             scroll_y: 0.0,
             max_scroll_y: 0.0,
             open_btn: Rect::default(),
+            about_btn: Rect::default(),
+            update_btn: Rect::default(),
+            github_btn: Rect::default(),
             scroll_track: Rect::default(),
             scroll_thumb: Rect::default(),
             dragging_thumb: false,
@@ -358,9 +365,6 @@ impl App {
         while let Ok(ev) = self.update_rx.try_recv() {
             match ev {
                 UpdateEvent::Available(info) => {
-                    if self.update_busy {
-                        continue;
-                    }
                     let text = format!(
                         "Une nouvelle version de FlowPKG est disponible : {}\n\nVersion actuelle : {}\n\nVoulez-vous la télécharger et l'installer maintenant ?",
                         info.version,
@@ -380,6 +384,15 @@ impl App {
                             let _ = tx.send(UpdateEvent::Finished(res));
                         });
                     }
+                }
+                UpdateEvent::UpToDate => {
+                    self.update_busy = false;
+                    rfd::MessageDialog::new()
+                        .set_level(rfd::MessageLevel::Info)
+                        .set_title("FlowPKG")
+                        .set_description("You are up to date.")
+                        .set_buttons(rfd::MessageButtons::Ok)
+                        .show();
                 }
                 UpdateEvent::Finished(res) => {
                     self.update_busy = false;
@@ -467,28 +480,37 @@ impl App {
             );
         }
 
-        let btn_w = 114.0;
         let btn_h = 30.0;
-        let btn_rect = Rect::new(
-            wf - pad_x - 6.0 - btn_w,
-            pad_y + (top_bar_h - btn_h) * 0.5,
-            btn_w,
-            btn_h,
-        );
-        self.open_btn = btn_rect;
-        let hover = mouse.map(|(mx, my)| btn_rect.contains(mx, my)).unwrap_or(false);
-        canvas.fill_rounded_rect(
-            btn_rect,
-            8.0,
-            if hover { BLUE_ACCENT_HOVER } else { BLUE_ACCENT },
-        );
-        canvas.stroke_rounded_rect(btn_rect, 8.0, 1.0, Rgba::new(0, 162, 255, 77));
-        canvas.draw_folder_icon(
-            btn_rect.x + 14.0,
-            btn_rect.y + (btn_rect.h - 12.0) * 0.5,
-            12.0,
-            TEXT_PRIMARY,
-        );
+        let open_w = 114.0;
+        let about_w = 74.0;
+        let update_w = 118.0;
+        let github_w = 84.0;
+        let gap = 6.0;
+        let mut right = wf - pad_x - 6.0;
+        let open_rect = Rect::new(right - open_w, pad_y + (top_bar_h - btn_h) * 0.5, open_w, btn_h);
+        right -= open_w + gap;
+        let github_rect = Rect::new(right - github_w, pad_y + (top_bar_h - btn_h) * 0.5, github_w, btn_h);
+        right -= github_w + gap;
+        let update_rect = Rect::new(right - update_w, pad_y + (top_bar_h - btn_h) * 0.5, update_w, btn_h);
+        right -= update_w + gap;
+        let about_rect = Rect::new(right - about_w, pad_y + (top_bar_h - btn_h) * 0.5, about_w, btn_h);
+
+        self.open_btn = open_rect;
+        self.about_btn = about_rect;
+        self.update_btn = update_rect;
+        self.github_btn = github_rect;
+        let btn_rect = open_rect;
+
+        let hover_open = mouse.map(|(mx, my)| open_rect.contains(mx, my)).unwrap_or(false);
+        canvas.fill_rounded_rect(open_rect, 8.0, if hover_open { BLUE_ACCENT_HOVER } else { BLUE_ACCENT });
+        canvas.stroke_rounded_rect(open_rect, 8.0, 1.0, Rgba::new(0, 162, 255, 77));
+        canvas.draw_folder_icon(open_rect.x + 14.0, open_rect.y + (open_rect.h - 12.0) * 0.5, 12.0, TEXT_PRIMARY);
+
+        for (r, label) in [(about_rect, "about"), (update_rect, "update"), (github_rect, "github")] {
+            let hov = mouse.map(|(mx, my)| r.contains(mx, my)).unwrap_or(false);
+            canvas.fill_rounded_rect(r, 8.0, if hov { BLUE_ACCENT_HOVER } else { BLUE_ACCENT });
+            canvas.stroke_rounded_rect(r, 8.0, 1.0, Rgba::new(0, 162, 255, 77));
+        }
 
         let content_y = pad_y + top_bar_h + 10.0;
         let content_rect = Rect::new(
@@ -523,12 +545,15 @@ impl App {
             draw_line_vcenter(
                 &mut fonts.button,
                 &mut canvas,
-                Rect::new(btn_rect.x + 10.0, btn_rect.y, btn_rect.w, btn_rect.h),
+                Rect::new(self.open_btn.x + 4.0, self.open_btn.y, self.open_btn.w - 8.0, self.open_btn.h),
                 "Open PKG",
                 TEXT_PRIMARY,
                 Align::Center,
                 None,
             );
+            for (r, t) in [(self.about_btn, "About"), (self.update_btn, "Check updates"), (self.github_btn, "GitHub")] {
+                draw_line_vcenter(&mut fonts.button, &mut canvas, r, t, TEXT_PRIMARY, Align::Center, None);
+            }
 
             if let Some(msg) = &self.error {
                 draw_line_vcenter(
@@ -586,12 +611,15 @@ impl App {
         draw_line_vcenter(
             &mut fonts.button,
             &mut canvas,
-            Rect::new(btn_rect.x + 10.0, btn_rect.y, btn_rect.w, btn_rect.h),
+            Rect::new(self.open_btn.x + 4.0, self.open_btn.y, self.open_btn.w - 8.0, self.open_btn.h),
             "Open PKG",
             TEXT_PRIMARY,
             Align::Center,
             None,
         );
+        for (r, t) in [(self.about_btn, "About"), (self.update_btn, "Check updates"), (self.github_btn, "GitHub")] {
+            draw_line_vcenter(&mut fonts.button, &mut canvas, r, t, TEXT_PRIMARY, Align::Center, None);
+        }
 
         let info = self.info.as_ref().unwrap();
 
@@ -1052,6 +1080,33 @@ pub fn run() {
     };
     window.set_target_fps(5);
 
+    // Popup demandant une etoile GitHub (une seule fois)
+    if !star_prompt_done() && !star_prompt_dismissed() {
+        let answer = rfd::MessageDialog::new()
+            .set_title("FlowPKG - Support the project")
+            .set_description("Enjoying FlowPKG?
+
+Please star the project on GitHub to support it!")
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show();
+        if matches!(answer, rfd::MessageDialogResult::Yes) {
+            let _ = std::process::Command::new("sh")
+                .arg("-c")
+                .arg("xdg-open https://github.com/Ziad-Yousfi/FlowPKG >/dev/null 2>&1 || open https://github.com/Ziad-Yousfi/FlowPKG")
+                .spawn();
+            set_star_prompt("done");
+        } else {
+            let again = rfd::MessageDialog::new()
+                .set_title("FlowPKG")
+                .set_description("Don't ask again?")
+                .set_buttons(rfd::MessageButtons::YesNo)
+                .show();
+            if matches!(again, rfd::MessageDialogResult::Yes) {
+                set_star_prompt("dismissed");
+            }
+        }
+    }
+
     let mut buffer = vec![0u32; w * h];
     while window.is_open() && !window.is_key_down(Key::Escape) {
         let (nw, nh) = window.get_size();
@@ -1065,7 +1120,38 @@ pub fn run() {
 
         if let Some((mx, my)) = mouse {
             if left_down && !app.prev_mouse_down {
-                if app.open_btn.contains(mx, my) {
+                if app.about_btn.contains(mx, my) {
+                    rfd::MessageDialog::new()
+                        .set_title("About FlowPKG")
+                        .set_description(&format!(
+                            "FlowPKG (AeroPKG) - PS4 Package Viewer
+
+Version: {}
+Author: Ziad Yousfi
+
+https://github.com/Ziad-Yousfi/FlowPKG",
+                            env!("CARGO_PKG_VERSION")
+                        ))
+                        .set_buttons(rfd::MessageButtons::Ok)
+                        .show();
+                } else if app.update_btn.contains(mx, my) {
+                    if !app.update_busy {
+                        app.update_busy = true;
+                        let tx = app.update_tx.clone();
+                        std::thread::spawn(move || {
+                            if let Ok(Some(info)) = updater_unix::check_latest() {
+                                let _ = tx.send(UpdateEvent::Available(info));
+                            } else {
+                                let _ = tx.send(UpdateEvent::UpToDate);
+                            }
+                        });
+                    }
+                } else if app.github_btn.contains(mx, my) {
+                    let _ = std::process::Command::new("sh")
+                        .arg("-c")
+                        .arg("xdg-open https://github.com/Ziad-Yousfi/FlowPKG >/dev/null 2>&1 || open https://github.com/Ziad-Yousfi/FlowPKG")
+                        .spawn();
+                } else if app.open_btn.contains(mx, my) {
                     if let Some(path) = rfd::FileDialog::new()
                         .add_filter("PKG", &["pkg"])
                         .set_title("Open a PS4 PKG")
@@ -1110,4 +1196,20 @@ pub fn run() {
             break;
         }
     }
+}
+
+
+fn prefs_dir() -> PathBuf {
+    let base = std::env::var("XDG_CONFIG_HOME")
+        .or_else(|_| std::env::var("HOME"))
+        .unwrap_or_else(|_| ".".to_string());
+    PathBuf::from(base).join(".config").join("flowpkg")
+}
+fn prefs_file() -> PathBuf { prefs_dir().join("prefs.txt") }
+fn read_prefs() -> String { std::fs::read_to_string(prefs_file()).unwrap_or_default() }
+fn star_prompt_done() -> bool { read_prefs().contains("star_prompt=done") }
+fn star_prompt_dismissed() -> bool { read_prefs().contains("star_prompt=dismissed") }
+fn set_star_prompt(val: &str) {
+    let _ = std::fs::create_dir_all(prefs_dir());
+    let _ = std::fs::write(prefs_file(), format!("star_prompt={val}"));
 }

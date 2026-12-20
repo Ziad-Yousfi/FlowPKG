@@ -152,18 +152,24 @@ jobs:
           ARCH="$(uname -m)"
           zip -ry "FlowPKG-macOS-${ARCH}.zip" "$APP"
           echo "ZIP=FlowPKG-macOS-${ARCH}.zip" >> "$GITHUB_ENV"
+          hdiutil create -volname "FlowPKG" -srcfolder "$APP" -ov -format UDZO "FlowPKG-macOS-${ARCH}.dmg"
+          echo "DMG=FlowPKG-macOS-${ARCH}.dmg" >> "$GITHUB_ENV"
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: FlowPKG-macOS-${{ runner.arch }}
-          path: ${{ env.ZIP }}
+          path: |
+            ${{ env.ZIP }}
+            ${{ env.DMG }}
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ env.ZIP }}
+          files: |
+            ${{ env.ZIP }}
+            ${{ env.DMG }}
 
   flatpak:
     runs-on: ubuntu-latest

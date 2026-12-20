@@ -1,6 +1,6 @@
 [package]
 name = "flowpkg"
-version = "1.0.5"
+version = "1.0.6"
 edition = "2021"
 description = "FlowPKG (AeroPKG) — PS4 Package Viewer"
 license = "MIT"
@@ -16,6 +16,7 @@ minifb = { version = "0.27", default-features = false, features = ["x11"] }
 rfd = "0.15"
 ureq = { version = "2", default-features = false, features = ["tls"] }
 flate2 = "1"
+zstd = "0.13"
 tar = "0.4"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 [target.'cfg(windows)'.dependencies]

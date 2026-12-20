@@ -216,8 +216,7 @@ fn format_firmware_version(version_int: u32) -> String {
     }
     let major = (version_int >> 24) & 0xFF;
     let minor = (version_int >> 16) & 0xFF;
-    let patch = (version_int >> 8) & 0xFF;
-    format!("{major}.{minor:02}{patch}")
+    format!("{major}.{:02}", minor)
 }
 
 // ─── Fonctions utilitaires ────────────────────────────────────────────────────
@@ -272,6 +271,82 @@ fn u32_le(data: &[u8], offset: usize) -> Result<u32, SFOError> {
     data.get(offset..offset + 4)
         .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
         .ok_or_else(|| SFOError("Unexpected end of SFO data.".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_ps5_sfo_extracts_fields() {
+        let mut data = vec![0u8; 20];
+        data[0..4].copy_from_slice(b"\x00PSF");
+        data[4..8].copy_from_slice(&0x0101u32.to_le_bytes());
+        let num = 3u32;
+        let index_size = num as usize * 16;
+        let key_off = 20 + index_size;
+        // keys
+        let mut keys_blob = Vec::new();
+        let key_names = ["APP_VER", "SYSTEM_VER", "TITLE_ID"];
+        let mut key_offsets = Vec::new();
+        for k in key_names {
+            key_offsets.push(keys_blob.len() as u16);
+            keys_blob.extend_from_slice(k.as_bytes());
+            keys_blob.push(0);
+        }
+        let data_off = key_off + keys_blob.len();
+        // data values
+        let mut data_blob = Vec::new();
+        // APP_VER
+        let app_off = data_blob.len();
+        data_blob.extend_from_slice(b"v01.059\0");
+        // SYSTEM_VER
+        let sys_off = data_blob.len();
+        data_blob.extend_from_slice(&0x04030000u32.to_le_bytes());
+        // TITLE_ID
+        let title_off = data_blob.len();
+        data_blob.extend_from_slice(b"PPSA12345\0");
+
+        // header
+        data[8..12].copy_from_slice(&(key_off as u32).to_le_bytes());
+        data[12..16].copy_from_slice(&(data_off as u32).to_le_bytes());
+        data[16..20].copy_from_slice(&num.to_le_bytes());
+
+        // index entries
+        let mut index = Vec::new();
+        // entry 0 APP_VER
+        index.extend_from_slice(&key_offsets[0].to_le_bytes());
+        index.extend_from_slice(&0x0204u16.to_le_bytes());
+        index.extend_from_slice(&8u32.to_le_bytes());
+        index.extend_from_slice(&8u32.to_le_bytes());
+        index.extend_from_slice(&(app_off as u32).to_le_bytes());
+        // entry 1 SYSTEM_VER
+        index.extend_from_slice(&key_offsets[1].to_le_bytes());
+        index.extend_from_slice(&0x0404u16.to_le_bytes());
+        index.extend_from_slice(&4u32.to_le_bytes());
+        index.extend_from_slice(&4u32.to_le_bytes());
+        index.extend_from_slice(&(sys_off as u32).to_le_bytes());
+        // entry 2 TITLE_ID
+        index.extend_from_slice(&key_offsets[2].to_le_bytes());
+        index.extend_from_slice(&0x0204u16.to_le_bytes());
+        index.extend_from_slice(&10u32.to_le_bytes());
+        index.extend_from_slice(&10u32.to_le_bytes());
+        index.extend_from_slice(&(title_off as u32).to_le_bytes());
+
+        let mut full = Vec::new();
+        full.extend_from_slice(&data);
+        full.extend_from_slice(&index);
+        full.extend_from_slice(&keys_blob);
+        full.extend_from_slice(&data_blob);
+
+        let parsed = SFOParser::new().parse(&full).unwrap();
+        let app = find_param(&parsed, "APP_VER").unwrap();
+        assert_eq!(app.to_string(), "v01.059");
+        let fw = find_param(&parsed, "SYSTEM_VER").unwrap();
+        assert_eq!(fw.to_string(), "4.03");
+        let tid = find_param(&parsed, "TITLE_ID").unwrap();
+        assert_eq!(tid.to_string(), "PPSA12345");
+    }
 }
 
 fn hex_slice(bytes: &[u8]) -> String {

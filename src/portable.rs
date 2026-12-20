@@ -732,7 +732,14 @@ impl App {
             Some(title_rect),
         );
 
-        let fpkg_label = if info.is_fake_pkg { "FPKG" } else { "Retail PKG" };
+        let fpkg_base = if info.is_fake_pkg { "FPKG" } else { "Retail PKG" };
+        let fpkg_label = if info.platform.as_ref() == "PS5" {
+            "PS5".to_string()
+        } else if info.platform.is_empty() {
+            fpkg_base.to_string()
+        } else {
+            format!("{} • {}", info.platform, fpkg_base)
+        };
         let cat_label = if !info.category_name.is_empty() {
             info.category_name.as_ref()
         } else if !info.category.is_empty() {
@@ -742,7 +749,7 @@ impl App {
         };
         let badge_pad_x = 14.0;
         let badge_h = 22.0;
-        let badge1_w = fonts.badge.width(fpkg_label) + 2.0 * badge_pad_x;
+        let badge1_w = fonts.badge.width(fpkg_label.as_str()) + 2.0 * badge_pad_x;
         let badge2_w = fonts.badge.width(cat_label) + 2.0 * badge_pad_x;
         let badge_gap = 8.0;
         let badges_total_w = badge1_w + badge_gap + badge2_w;
@@ -771,7 +778,7 @@ impl App {
             &mut fonts.badge,
             &mut canvas,
             badge1_rect,
-            fpkg_label,
+            fpkg_label.as_str(),
             fpkg_fg,
             Align::Center,
             None,
@@ -1179,11 +1186,16 @@ pub fn run() {
                         .arg("xdg-open https://github.com/Ziad-Yousfi/FlowPKG >/dev/null 2>&1 || open https://github.com/Ziad-Yousfi/FlowPKG")
                         .spawn();
                 } else if app.open_btn.contains(mx, my) {
-                    if let Some(path) = rfd::FileDialog::new()
+                    let path = rfd::FileDialog::new()
                         .add_filter("PKG", &["pkg"])
-                        .set_title("Open a PS4 PKG")
+                        .set_title("Open a PS4/PS5 PKG")
                         .pick_file()
-                    {
+                        .or_else(|| {
+                            rfd::FileDialog::new()
+                                .set_title("Open a PS4/PS5 dump folder")
+                                .pick_folder()
+                        });
+                    if let Some(path) = path {
                         app.load_pkg(&path);
                     }
                 } else if app.max_scroll_y > 0.0 && app.scroll_thumb.contains(mx, my) {

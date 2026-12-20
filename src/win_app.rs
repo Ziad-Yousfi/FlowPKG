@@ -660,7 +660,14 @@ impl AppState {
         .min(68.0 * scale);
         let title_rect = Rect::new(left_panel.x + l_pad_x, title_y, l_inner_w, title_h);
 
-        let fpkg_label = if info.is_fake_pkg { "FPKG" } else { "Retail PKG" };
+        let fpkg_base = if info.is_fake_pkg { "FPKG" } else { "Retail PKG" };
+        let fpkg_label = if info.platform.as_ref() == "PS5" {
+            "PS5".to_string()
+        } else if info.platform.is_empty() {
+            fpkg_base.to_string()
+        } else {
+            format!("{} • {}", info.platform, fpkg_base)
+        };
         let cat_label = if !info.category_name.is_empty() {
             info.category_name.as_ref()
         } else if !info.category.is_empty() {
@@ -671,7 +678,7 @@ impl AppState {
 
         let badge_pad_x = 14.0 * scale;
         let badge_h = 22.0 * scale;
-        let badge1_w = measure_singleline_width(mem_dc, self.fonts.badge_11, fpkg_label, &mut self.utf16_buf)
+        let badge1_w = measure_singleline_width(mem_dc, self.fonts.badge_11, fpkg_label.as_str(), &mut self.utf16_buf)
             + 2.0 * badge_pad_x;
         let badge2_w = measure_singleline_width(mem_dc, self.fonts.badge_11, cat_label, &mut self.utf16_buf)
             + 2.0 * badge_pad_x;
@@ -946,7 +953,7 @@ impl AppState {
             self.fonts.badge_11,
             fpkg_fg,
             badge1_rect,
-            fpkg_label,
+            fpkg_label.as_str(),
             DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
             &mut self.utf16_buf,
         );

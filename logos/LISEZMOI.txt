@@ -1,0 +1,25 @@
+Placez ici vos logos de plateforme, au format PNG 8 bits.
+Préférez un fond transparent et une version claire : le fond de l'application est sombre.
+Le logo remplace l'emblème et le nom dès le prochain jeu ouvert.
+
+ps1.png           PlayStation
+ps2.png           PlayStation 2
+ps3.png           PlayStation 3
+ps4.png           PlayStation 4
+ps5.png           PlayStation 5
+psp.png           PlayStation Portable
+nes.png           Nintendo Entertainment System
+snes.png          Super Nintendo
+n64.png           Nintendo 64
+gamecube.png      GameCube
+wii.png           Wii
+wiiu.png          Wii U
+switch.png        Nintendo Switch
+gb.png            Game Boy
+gbc.png           Game Boy Color
+gba.png           Game Boy Advance
+ds.png            Nintendo DS
+saturn.png        Saturn
+xbox.png          Xbox
+xbox360.png       Xbox 360
+xboxseries.png    Xbox Series X|S / Xbox One

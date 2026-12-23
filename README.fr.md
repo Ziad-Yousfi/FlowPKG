@@ -2,7 +2,7 @@
   <img src="assets/logo_readme.png" width="220" alt="FlowPKG logo">
 </p>
 
-<h1 align="center">FlowPKG (AeroPKG) — Visionneuse de paquets PS4</h1>
+<h1 align="center">FlowPKG (AeroPKG) — Visionneuse de fichiers de jeu</h1>
 
 <p align="center">
   <a href="https://github.com/Ziad-Yousfi/FlowPKG/releases/latest"><img src="https://img.shields.io/github/v/release/Ziad-Yousfi/FlowPKG?label=release&color=0070d1" alt="Dernière version"></a>
@@ -14,9 +14,9 @@
 
 **Language:** [English](README.md) | **Français**
 
-# AeroPKG (FlowPKG) — Visionneuse de paquets PS4
+# AeroPKG (FlowPKG) — Visionneuse de fichiers de jeu
 
-AeroPKG (également connu sous le nom interne de FlowPKG) est une application de bureau écrite en **Rust** pour analyser et afficher les métadonnées des fichiers `.pkg` de PlayStation 4.
+AeroPKG (également connu sous le nom interne de FlowPKG) est une application de bureau écrite en **Rust** pour analyser et afficher les métadonnées de fichiers de jeu PlayStation, Nintendo, Sega Saturn et Xbox.
 
 Elle utilise une interface sombre inspirée de l'interface PS4 et extrait les informations essentielles sans charger les fichiers volumineux en mémoire. Elle fonctionne sous Windows (Win32 natif + GDI), ainsi que sous Linux et macOS (interface portable avec polices embarquées).
 
@@ -35,6 +35,29 @@ Elle utilise une interface sombre inspirée de l'interface PS4 et extrait les in
 * **Mises à jour automatiques (Windows)** : au démarrage, FlowPKG vérifie les releases GitHub. Si une version plus récente existe, elle demande à l'utilisateur puis l'installe automatiquement.
 * **Ligne de commande** : passez un fichier `.pkg` en argument. Le glisser-déposer est aussi pris en charge sous Windows.
 * **Intégration Windows Explorer** : fichiers `.reg` fournis pour le menu contextuel.
+
+### 🎮 Plateformes prises en charge
+
+La plateforme est reconnue d'après le contenu du fichier, pas son extension. Les ROM dans un `.zip` sont lues directement (256 Mo maximum).
+
+| Plateforme | Formats |
+| --- | --- |
+| PS1, PS2 | `.bin/.cue`, `.iso`, `.img`, `.chd`, `.cso`, `.pbp` |
+| PS3 | `.iso`, `.pkg`, dossier |
+| PS4, PS5 | `.pkg`, `.ffpkg`, exFAT, zstd, dossier |
+| PSP | `.iso`, `.cso`, `.pbp`, `.pkg` |
+| NES, SNES, N64 | `.nes`, `.fds`, `.sfc`, `.smc`, `.z64`, `.v64`, `.n64` |
+| Game Boy, Color, Advance, DS | `.gb`, `.gbc`, `.gba`, `.nds` |
+| GameCube, Wii | `.iso`, `.gcm`, `.wbfs`, `.rvz`, `.wia`, `.ciso`, `.wad` |
+| Wii U | `.wud`, `.wux`, `.wua`, `.rpx`, dossier |
+| Switch | `.nsp`, `.nsz`, `.xci`, `.xcz`, `.nro` |
+| Saturn | `.bin/.cue`, `.iso`, `.chd` |
+| Xbox, Xbox 360 | `.iso`, `.xbe`, `.xex`, paquets STFS |
+| Xbox One / Series X\|S | `.xvc`, `.msixvc`, `.msix`, `.appx` |
+
+Rien n'est déchiffré : pour les formats chiffrés (Switch, Wii U, Xbox One / Series, PKG PS3), le titre vient souvent du nom du fichier et l'icône n'est pas toujours disponible.
+
+**Logos personnalisés** : placez une image PNG `logos/<id>.png` à côté de l'exécutable pour remplacer l'emblème et le nom d'une plateforme. Identifiants : `ps1`, `ps2`, `ps3`, `ps4`, `ps5`, `psp`, `nes`, `snes`, `n64`, `gamecube`, `wii`, `wiiu`, `switch`, `gb`, `gbc`, `gba`, `ds`, `saturn`, `xbox`, `xbox360`, `xboxseries`.
 
 ### 📦 Téléchargement
 
@@ -64,6 +87,7 @@ Récupérez la dernière version sur la [page Releases](https://github.com/Ziad-
 Les crates Rust sont listés dans `Cargo.toml` :
 * `windows-sys` (fenêtre Win32, texte GDI, DIBSection, glisser-déposer, WinHTTP) — Windows uniquement
 * `minifb`, `fontdue`, `rfd` (fenêtre, rendu du texte, boîte de dialogue de fichier) — Linux, macOS et mode portable
+* `chd` (images CHD), `jpeg-decoder` (icônes Switch)
 * `png` (décodage PNG pour `icon0.png` et le logo de l'application)
 
 #### Windows : compilation facile (MinGW-w64 portable, sans droits administrateur)
@@ -104,7 +128,7 @@ L'exécutable est créé dans `target\release\flowpkg.exe`.
 cargo build --release
 ```
 
-L'exécutable est `target/release/flowpkg`. Passez un fichier `.pkg` en argument ou cliquez sur **Open PKG** :
+L'exécutable est `target/release/flowpkg`. Passez un fichier `.pkg` en argument ou cliquez sur **Open game** :
 
 ```bash
 ./target/release/flowpkg chemin/vers/le/jeu.pkg
@@ -143,6 +167,10 @@ git push origin v1.0.1
 * `src/updater.rs` : Vérification des mises à jour et installation automatique via GitHub Releases (WinHTTP, Windows uniquement).
 * `src/render.rs` : Rasterizer 2D logiciel ultra-léger en RAM (fond animé « Flow », panneaux verre, icônes vectorielles, décodage PNG).
 * `src/pkg_parser.rs` : Parsing binaire streaming du header `.pkg`, de la table d'entrées, de `param.sfo` et de `icon0.png`.
+* `src/game.rs` : Détection et lecture des fichiers de jeu de toutes les plateformes.
+* `src/source.rs` : Accès aux images disque (fichier, CSO, CHD, ISO 9660, XDVDFS).
+* `src/platform.rs` : Plateformes et emblèmes.
+* `src/view.rs` : Affichage d'un jeu, commun aux deux interfaces.
 * `src/sfo_parser.rs` : Parseur du format SFO interne (métadonnées clé/valeur).
 * `assets/` : Logo, icônes, polices embarquées (Roboto, Apache 2.0) et entrée bureau Linux.
 * `packaging/` : `Info.plist` macOS et manifeste Flatpak.

@@ -766,22 +766,10 @@ impl<'a> Canvas<'a> {
         self.draw_circle_aa(cx, cy + 0.46 * s, t * 0.65, col);
     }
 
-    /// Icône dossier minimaliste pour le bouton "Open PKG".
+    /// Icône dossier minimaliste pour le bouton "Open game".
     pub fn draw_folder_icon(&mut self, x: f32, y: f32, s: f32, color: Rgba) {
         self.fill_rounded_rect(Rect::new(x, y + 0.15 * s, 0.45 * s, 0.28 * s), 1.5, color);
         self.fill_rounded_rect(Rect::new(x, y + 0.28 * s, s, 0.65 * s), 2.0, color);
-    }
-
-    /// Icône engrenage minimaliste pour le titre Parameters.
-    pub fn draw_gear_icon(&mut self, cx: f32, cy: f32, r: f32, color: Rgba) {
-        for i in 0..8 {
-            let ang = i as f32 * std::f32::consts::FRAC_PI_4;
-            let x1 = cx + ang.cos() * r;
-            let y1 = cy + ang.sin() * r;
-            self.draw_segment_aa(cx, cy, x1, y1, r * 0.36, color);
-        }
-        self.draw_circle_aa(cx, cy, r * 0.70, color);
-        self.draw_circle_aa(cx, cy, r * 0.32, Rgba::rgb(8, 12, 28));
     }
 
     /// Icône manette simple si aucune `icon0.png` n'est présente.

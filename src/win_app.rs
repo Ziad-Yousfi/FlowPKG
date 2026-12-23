@@ -7,18 +7,20 @@ use std::ptr::{null, null_mut};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use crate::pkg_parser::{format_file_size, PKGInfo, PKGParser};
+use crate::game;
+use crate::pkg_parser::PKGInfo;
+use crate::platform::Platform;
 use crate::render::{decode_png_icon, Canvas, DecodedIcon, FlowScratch, Particle, Rect, Rgba};
-use crate::sfo_parser::SfoValue;
 use crate::updater;
+use crate::view::{self, FontId};
 
 use windows_sys::Win32::Foundation::{FreeLibrary, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject, DrawTextW,
     GetDC, GetDeviceCaps, IntersectClipRect, InvalidateRect, ReleaseDC, RestoreDC, SaveDC,
-    SelectObject, SetBkMode, SetTextColor, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CLEARTYPE_QUALITY,
+    GdiFlush, SelectObject, SetBkMode, SetTextColor, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CLEARTYPE_QUALITY,
     CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CALCRECT, DT_CENTER,
-    DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, FW_BOLD, FW_NORMAL, HBITMAP,
+    DT_LEFT, DT_NOCLIP, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, FW_BOLD, FW_NORMAL, HBITMAP,
     HDC, HFONT, HGDIOBJ, LOGPIXELSX, OUT_DEFAULT_PRECIS, SRCCOPY, TRANSPARENT,
     DEFAULT_PITCH, FF_DONTCARE,
 };
@@ -39,10 +41,8 @@ use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 
 // ─── Palette PS4 ──────────────────────────────────────────────────────────────
 
-const BG_DEEP_BLUE: Rgba = Rgba::rgb(0, 48, 135);
 const BLUE_ACCENT: Rgba = Rgba::rgb(0, 112, 209);
 const BLUE_ACCENT_HOVER: Rgba = Rgba::rgb(20, 132, 230);
-const BLUE_LIGHT: Rgba = Rgba::rgb(0, 162, 255);
 
 const TEXT_PRIMARY: Rgba = Rgba::rgb(232, 234, 237);
 const TEXT_SECONDARY: Rgba = Rgba::rgb(139, 146, 165);
@@ -124,6 +124,42 @@ impl FontSet {
                 DeleteObject(*h as HGDIOBJ);
                 *h = null_mut();
             }
+        }
+    }
+}
+
+impl FontSet {
+    fn get(&self, id: FontId) -> HFONT {
+        match id {
+            FontId::Title => self.title_26,
+            FontId::Section => self.logo_16,
+            FontId::Body => self.body_13,
+            FontId::Label => self.label_10,
+            FontId::Badge => self.badge_11,
+            FontId::Mono => self.mono_12,
+        }
+    }
+}
+
+/// Mesure des textes avec les polices GDI.
+struct GdiMeasure<'a> {
+    dc: HDC,
+    fonts: &'a FontSet,
+    buf: &'a mut Vec<u16>,
+}
+
+impl view::Measure for GdiMeasure<'_> {
+    fn width(&mut self, font: FontId, text: &str) -> f32 {
+        unsafe { measure_singleline_width(self.dc, self.fonts.get(font), text, self.buf) }
+    }
+    fn line_h(&mut self, font: FontId) -> f32 {
+        unsafe {
+            let old = SelectObject(self.dc, self.fonts.get(font) as HGDIOBJ);
+            let mut rc: RECT = zeroed();
+            let sample = [b'A' as u16, b'g' as u16];
+            DrawTextW(self.dc, sample.as_ptr(), 2, &mut rc, DT_CALCRECT | DT_SINGLELINE);
+            SelectObject(self.dc, old);
+            (rc.bottom - rc.top) as f32
         }
     }
 }
@@ -236,7 +272,7 @@ struct AppState {
     utf16_buf: Vec<u16>,
 
     app_logo: Option<DecodedIcon>,
-    parser: PKGParser,
+    platform_logo: Option<DecodedIcon>,
     info: Option<PKGInfo>,
     icon: Option<DecodedIcon>,
     error: Option<(Box<str>, Instant)>,
@@ -264,7 +300,6 @@ struct AppState {
     star_dismiss_hover: bool,
 
     // Défilement de la table des paramètres
-    table_clip_rect: Rect,
     scroll_y: f32,
     max_scroll_y: f32,
     scrollbar_track_rect: Rect,
@@ -288,7 +323,7 @@ impl AppState {
             utf16_buf: Vec::with_capacity(256),
             // Logo 64x64 embarqué (~16 Ko en RAM après décodage)
             app_logo: decode_png_icon(include_bytes!("../assets/logo_64.png")),
-            parser: PKGParser::new(),
+            platform_logo: None,
             info: None,
             icon: None,
             error: None,
@@ -312,7 +347,6 @@ impl AppState {
             star_btn_hover: false,
             star_dismiss_rect: Rect::default(),
             star_dismiss_hover: false,
-            table_clip_rect: Rect::default(),
             scroll_y: 0.0,
             max_scroll_y: 0.0,
             scrollbar_track_rect: Rect::default(),
@@ -338,10 +372,11 @@ impl AppState {
     fn load_pkg(&mut self, path: &Path) {
         self.scroll_y = 0.0;
         self.max_scroll_y = 0.0;
-        match self.parser.parse(path) {
+        match game::load(path) {
             Ok(mut info) => {
                 // Prendre et libérer immédiatement les octets PNG bruts après décodage
                 self.icon = info.icon_data.take().and_then(|bytes| decode_png_icon(&bytes));
+                self.platform_logo = Platform::from_code(&info.platform).and_then(Platform::load_custom_logo);
                 self.error = None;
                 self.info = Some(info);
             }
@@ -389,7 +424,7 @@ impl AppState {
         let pad_y = 10.0 * scale;
         let top_bar_h = 34.0 * scale;
 
-        // Barre supérieure : icône + bouton "Open PKG"
+        // Barre supérieure : icône + bouton "Open game"
         let logo_x = pad_x + 6.0 * scale;
         let logo_y = pad_y + top_bar_h * 0.5;
         // Logo FlowPKG (image 64x64 embarquée, réduite à l'affichage)
@@ -400,7 +435,7 @@ impl AppState {
         }
 
         let btn_h = 30.0 * scale;
-        let open_w = 114.0 * scale;
+        let open_w = 120.0 * scale;
         let about_w = 74.0 * scale;
         let gap = 6.0 * scale;
         let mut right = wf - pad_x - 6.0 * scale;
@@ -480,8 +515,8 @@ impl AppState {
                 mem_dc,
                 self.fonts.button_12,
                 TEXT_PRIMARY,
-                Rect::new(self.open_btn_rect.x + 4.0 * scale, self.open_btn_rect.y, self.open_btn_rect.w - 8.0 * scale, self.open_btn_rect.h),
-                "Open PKG",
+                Rect::new(self.open_btn_rect.x + 28.0 * scale, self.open_btn_rect.y, self.open_btn_rect.w - 36.0 * scale, self.open_btn_rect.h),
+                "Open game",
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
                 &mut self.utf16_buf,
             );
@@ -513,7 +548,7 @@ impl AppState {
                     self.fonts.heading_18,
                     TEXT_PRIMARY,
                     Rect::new(content_rect.x, cy - 12.0 * scale, content_rect.w, 30.0 * scale),
-                    "Drop a .pkg file here",
+                    "Drop a game file here",
                     DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
                     &mut self.utf16_buf,
                 );
@@ -522,7 +557,7 @@ impl AppState {
                     self.fonts.body_13,
                     TEXT_SECONDARY,
                     Rect::new(content_rect.x, cy + 20.0 * scale, content_rect.w, 26.0 * scale),
-                    "or use the \"Open PKG\" button",
+                    "PlayStation, Nintendo, Sega Saturn, Xbox — or use the \"Open game\" button",
                     DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
                     &mut self.utf16_buf,
                 );
@@ -537,7 +572,7 @@ impl AppState {
                 let panel_y = pad_y + top_bar_h + 4.0 * scale;
                 let panel = Rect::new(panel_x, panel_y, panel_w, panel_h);
                 self.about_panel_rect = panel;
-                canvas.fill_rounded_rect(panel, 12.0 * scale, Rgba::new(8, 12, 28, 220));
+                canvas.fill_rounded_rect(panel, 12.0 * scale, Rgba::new(8, 12, 28, 250));
                 canvas.stroke_rounded_rect(panel, 12.0 * scale, 1.0 * scale, Rgba::new(0, 162, 255, 77));
                 draw_text_gdi(mem_dc, self.fonts.logo_16, TEXT_PRIMARY, Rect::new(panel.x + 12.0*scale, panel.y + 8.0*scale, panel.w - 24.0*scale, 20.0*scale), "FlowPKG (AeroPKG)", DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
                 draw_text_gdi(mem_dc, self.fonts.body_13, TEXT_SECONDARY, Rect::new(panel.x + 12.0*scale, panel.y + 32.0*scale, panel.w - 24.0*scale, 18.0*scale), &format!("Version: {}", env!("CARGO_PKG_VERSION")), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
@@ -561,7 +596,7 @@ impl AppState {
                 let tx = wf - pad_x - tw;
                 let ty = hf - pad_y - th;
                 let toast = Rect::new(tx, ty, tw, th);
-                canvas.fill_rounded_rect(toast, 12.0 * scale, Rgba::new(8, 12, 28, 230));
+                canvas.fill_rounded_rect(toast, 12.0 * scale, Rgba::new(8, 12, 28, 250));
                 canvas.stroke_rounded_rect(toast, 12.0 * scale, 1.0 * scale, Rgba::new(0, 162, 255, 77));
                 draw_text_gdi(mem_dc, self.fonts.body_13, TEXT_PRIMARY, Rect::new(toast.x + 12.0*scale, toast.y + 8.0*scale, toast.w - 24.0*scale, 18.0*scale), "Enjoying FlowPKG? Star on GitHub!", DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
                 let sb = Rect::new(toast.x + 12.0*scale, toast.y + 40.0*scale, 90.0*scale, 28.0*scale);
@@ -582,335 +617,24 @@ impl AppState {
             return;
         }
 
-        // ── Vue données (PKG chargé) ──
-        let spacing = 14.0 * scale;
-        let left_w = ((content_rect.w - spacing) * 5.0 / 9.0).max(320.0 * scale);
-        let right_w = (content_rect.w - spacing - left_w).max(280.0 * scale);
-
-        let left_panel = Rect::new(content_rect.x, content_rect.y, left_w, content_rect.h);
-        let right_panel = Rect::new(
-            content_rect.x + left_w + spacing,
-            content_rect.y,
-            right_w,
-            content_rect.h,
+        // ── Vue données (jeu chargé) ──
+        let mut measure = GdiMeasure { dc: mem_dc, fonts: &self.fonts, buf: &mut self.utf16_buf };
+        let out = view::draw(
+            &mut canvas,
+            &mut measure,
+            view::ViewIn {
+                info: self.info.as_ref().unwrap(),
+                icon: self.icon.as_ref(),
+                logo: self.platform_logo.as_ref(),
+                area: content_rect,
+                scale,
+                scroll_y: self.scroll_y,
+            },
         );
-
-        canvas.draw_glass_frame(left_panel, 14.0 * scale, scale);
-        canvas.draw_glass_frame(right_panel, 14.0 * scale, scale);
-
-        // Géométrie panneau gauche
-        let l_pad_x = 18.0 * scale;
-        let l_pad_y = 16.0 * scale;
-        let l_inner_w = left_panel.w - 2.0 * l_pad_x;
-        let icon_side = (420.0 * scale)
-            .min(l_inner_w)
-            .min((left_panel.h - 210.0 * scale).max(140.0 * scale));
-        let icon_frame = Rect::new(
-            left_panel.x + (left_panel.w - icon_side) * 0.5,
-            left_panel.y + l_pad_y,
-            icon_side,
-            icon_side,
-        );
-        canvas.fill_rounded_rect(icon_frame, 16.0 * scale, Rgba::new(0, 18, 50, 140));
-        canvas.stroke_rounded_rect(
-            icon_frame,
-            16.0 * scale,
-            2.0 * scale,
-            Rgba::new(0, 112, 209, 64),
-        );
-
-        if let Some(icon) = &self.icon {
-            let inner = icon_frame.shrink(12.0 * scale);
-            let iw = icon.width as f32;
-            let ih = icon.height as f32;
-            let img_scale = (inner.w / iw).min(inner.h / ih).min(scale);
-            let dw = iw * img_scale;
-            let dh = ih * img_scale;
-            let dst = Rect::new(
-                inner.x + (inner.w - dw) * 0.5,
-                inner.y + (inner.h - dh) * 0.5,
-                dw,
-                dh,
-            );
-            canvas.draw_icon_bilinear(icon, dst);
-        } else {
-            canvas.draw_gamepad_icon(
-                icon_frame.x + icon_frame.w * 0.5,
-                icon_frame.y + icon_frame.h * 0.5,
-                28.0 * scale,
-                TEXT_PRIMARY,
-            );
-        }
-
-        // Mesure dynamique du titre + badges avec mem_dc
-        let info = self.info.as_ref().unwrap();
-        let title_str = if info.title.is_empty() {
-            "Unknown title"
-        } else {
-            info.title.as_ref()
-        };
-        let title_y = icon_frame.bottom() + 10.0 * scale;
-        let title_h = measure_wrapped_text_height(
-            mem_dc,
-            self.fonts.title_26,
-            title_str,
-            l_inner_w,
-            &mut self.utf16_buf,
-        )
-        .min(68.0 * scale);
-        let title_rect = Rect::new(left_panel.x + l_pad_x, title_y, l_inner_w, title_h);
-
-        let fpkg_base = if info.is_fake_pkg { "FPKG" } else { "Retail PKG" };
-        let fpkg_label = if info.platform.as_ref() == "PS5" {
-            "PS5".to_string()
-        } else if info.platform.is_empty() {
-            fpkg_base.to_string()
-        } else {
-            format!("{} • {}", info.platform, fpkg_base)
-        };
-        let cat_label = if !info.category_name.is_empty() {
-            info.category_name.as_ref()
-        } else if !info.category.is_empty() {
-            info.category.as_ref()
-        } else {
-            "—"
-        };
-
-        let badge_pad_x = 14.0 * scale;
-        let badge_h = 22.0 * scale;
-        let badge1_w = measure_singleline_width(mem_dc, self.fonts.badge_11, fpkg_label.as_str(), &mut self.utf16_buf)
-            + 2.0 * badge_pad_x;
-        let badge2_w = measure_singleline_width(mem_dc, self.fonts.badge_11, cat_label, &mut self.utf16_buf)
-            + 2.0 * badge_pad_x;
-        let badge_gap = 8.0 * scale;
-        let badges_total_w = badge1_w + badge_gap + badge2_w;
-        let badges_y = title_rect.bottom() + 6.0 * scale;
-        let badge1_rect = Rect::new(
-            left_panel.x + (left_panel.w - badges_total_w) * 0.5,
-            badges_y,
-            badge1_w,
-            badge_h,
-        );
-        let badge2_rect = Rect::new(badge1_rect.right() + badge_gap, badges_y, badge2_w, badge_h);
-
-        if info.is_fake_pkg {
-            canvas.fill_rounded_rect(badge1_rect, 6.0 * scale, Rgba::new(255, 152, 0, 31));
-            canvas.stroke_rounded_rect(
-                badge1_rect,
-                6.0 * scale,
-                1.0 * scale,
-                Rgba::new(255, 152, 0, 77),
-            );
-        } else {
-            canvas.fill_rounded_rect(badge1_rect, 6.0 * scale, BG_DEEP_BLUE);
-        }
-        canvas.fill_rounded_rect(badge2_rect, 6.0 * scale, Rgba::new(0, 80, 176, 46));
-        canvas.stroke_rounded_rect(
-            badge2_rect,
-            6.0 * scale,
-            1.0 * scale,
-            Rgba::new(0, 162, 255, 64),
-        );
-
-        // 5 champs d'information essentiels
-        let grid_y = badge1_rect.bottom() + 10.0 * scale;
-        let label_w = 110.0 * scale;
-        let row_gap = 5.0 * scale;
-        let row_h = 24.0 * scale;
-        let val_box_x = left_panel.x + l_pad_x + label_w + 8.0 * scale;
-        let val_box_w = (l_inner_w - label_w - 8.0 * scale).max(80.0 * scale);
-        let val_text_w = (val_box_w - 20.0 * scale).max(40.0);
-
-        fn dash(s: &str) -> &str {
-            if s.is_empty() { "—" } else { s }
-        }
-        let size_str = format_file_size(info.file_size);
-        let rows: [(&str, &str); 5] = [
-            ("CONTENT ID", dash(&info.content_id)),
-            ("REGION", dash(&info.region)),
-            ("VERSION", dash(&info.app_version)),
-            ("FIRMWARE", dash(&info.firmware_version)),
-            ("SIZE", &size_str),
-        ];
-
-        // Hauteurs dynamiques : une valeur trop longue passe à la ligne
-        let info_line_h = measure_wrapped_text_height(
-            mem_dc,
-            self.fonts.body_13,
-            "Ag",
-            val_text_w,
-            &mut self.utf16_buf,
-        );
-        let mut info_row_tops = [0.0_f32; 5];
-        let mut info_row_heights = [0.0_f32; 5];
-        let mut info_cursor_y = 0.0_f32;
-        for (idx, (_, val)) in rows.iter().enumerate() {
-            let prepared = break_long_words(
-                mem_dc,
-                self.fonts.body_13,
-                val,
-                val_text_w,
-                &mut self.utf16_buf,
-            );
-            let text_h = measure_wrapped_text_height(
-                mem_dc,
-                self.fonts.body_13,
-                &prepared,
-                val_text_w,
-                &mut self.utf16_buf,
-            );
-            let rh = if text_h <= info_line_h * 1.2 {
-                row_h
-            } else {
-                (text_h + 8.0 * scale).max(row_h)
-            };
-            info_row_tops[idx] = info_cursor_y;
-            info_row_heights[idx] = rh;
-            info_cursor_y += rh + row_gap;
-        }
-
-        for idx in 0..5 {
-            let ry = grid_y + info_row_tops[idx];
-            let rh = info_row_heights[idx];
-            if ry + rh > left_panel.bottom() - 6.0 * scale {
-                break;
-            }
-            let pill = Rect::new(val_box_x, ry, val_box_w, rh);
-            canvas.fill_rounded_rect(pill, 5.0 * scale, Rgba::new(0, 48, 135, 31));
-        }
-
-        // Géométrie panneau droit (Parameters)
-        let r_pad_x = 14.0 * scale;
-        let r_pad_y = 12.0 * scale;
-        let r_header_y = right_panel.y + r_pad_y;
-        canvas.draw_gear_icon(
-            right_panel.x + r_pad_x + 7.0 * scale,
-            r_header_y + 10.0 * scale,
-            6.5 * scale,
-            TEXT_PRIMARY,
-        );
-
-        let table_top = r_header_y + 28.0 * scale;
-        let table_bottom = right_panel.bottom() - r_pad_y;
-        let scrollbar_w = 6.0 * scale;
-        let table_left = right_panel.x + r_pad_x;
-        let table_w = (right_panel.w - 2.0 * r_pad_x - scrollbar_w - 4.0 * scale).max(160.0);
-        let table_clip = Rect::new(table_left, table_top, table_w, (table_bottom - table_top).max(40.0));
-        self.table_clip_rect = table_clip;
-
-        let trow_h = 26.0 * scale;
-        let total_rows = 1 + info.sfo_params.len();
-
-        // Largeur des colonnes (nécessaire pour mesurer le retour à la ligne)
-        let col_gap = 14.0 * scale;
-        let col1_w = (table_clip.w * 0.44).clamp(110.0 * scale, 230.0 * scale);
-        let col2_x = table_clip.x + col1_w + col_gap;
-        let col2_w = (table_clip.w - col1_w - col_gap - 6.0 * scale).max(60.0);
-        let key_text_w = (col1_w - 6.0 * scale).max(40.0);
-
-        let format_val = |val: &SfoValue| -> String {
-            match val {
-                SfoValue::Int(v) => format!("{v}  (0x{v:08X})"),
-                SfoValue::Str(s) | SfoValue::Hex(s) => s.to_string(),
-            }
-        };
-
-        // Hauteurs dynamiques des lignes : le texte passe à la ligne si besoin
-        let mut row_tops: Vec<f32> = Vec::with_capacity(total_rows);
-        let mut row_heights: Vec<f32> = Vec::with_capacity(total_rows);
-        row_tops.push(0.0);
-        row_heights.push(trow_h);
-        let mut rows_cursor_y = trow_h;
-        for (key, val) in info.sfo_params.iter() {
-            let formatted = format_val(val);
-            let key_prep = break_long_words(
-                mem_dc,
-                self.fonts.mono_12,
-                key,
-                key_text_w,
-                &mut self.utf16_buf,
-            );
-            let val_prep = break_long_words(
-                mem_dc,
-                self.fonts.mono_12,
-                &formatted,
-                col2_w,
-                &mut self.utf16_buf,
-            );
-            let key_h = measure_wrapped_text_height(
-                mem_dc,
-                self.fonts.mono_12,
-                &key_prep,
-                key_text_w,
-                &mut self.utf16_buf,
-            );
-            let val_h = measure_wrapped_text_height(
-                mem_dc,
-                self.fonts.mono_12,
-                &val_prep,
-                col2_w,
-                &mut self.utf16_buf,
-            );
-            let rh = (key_h.max(val_h) + 8.0 * scale).max(trow_h);
-            row_tops.push(rows_cursor_y);
-            row_heights.push(rh);
-            rows_cursor_y += rh;
-        }
-        let total_h = rows_cursor_y;
-        self.max_scroll_y = (total_h - table_clip.h).max(0.0);
-        self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll_y);
-
-        // Lignes visibles dans la zone découpée
-        let view_top = self.scroll_y;
-        let view_bottom = self.scroll_y + table_clip.h;
-        let mut first_vis = total_rows;
-        let mut last_vis = total_rows;
-        for row_idx in 0..total_rows {
-            let top = row_tops[row_idx];
-            let bottom = top + row_heights[row_idx];
-            if bottom <= view_top {
-                continue;
-            }
-            if top >= view_bottom {
-                break;
-            }
-            if first_vis == total_rows {
-                first_vis = row_idx;
-            }
-            last_vis = row_idx + 1;
-        }
-
-        // Lignes zébrées de la table (dessinées uniquement pour les lignes visibles)
-        for row_idx in first_vis..last_vis {
-            if row_idx % 2 == 1 {
-                let ry = table_clip.y + row_tops[row_idx] - self.scroll_y;
-                canvas.fill_rect_clipped(
-                    Rect::new(table_clip.x, ry, table_clip.w, row_heights[row_idx]),
-                    table_clip,
-                    Rgba::new(255, 255, 255, 10),
-                );
-            }
-        }
-
-        // Scrollbar si nécessaire
-        let track = Rect::new(
-            table_clip.right() + 4.0 * scale,
-            table_clip.y,
-            scrollbar_w,
-            table_clip.h,
-        );
-        self.scrollbar_track_rect = track;
-        if self.max_scroll_y > 0.0 {
-            canvas.fill_rounded_rect(track, 3.0 * scale, Rgba::new(255, 255, 255, 14));
-            let thumb_h = (track.h * (table_clip.h / total_h)).max(24.0 * scale).min(track.h);
-            let frac = self.scroll_y / self.max_scroll_y;
-            let thumb_y = track.y + frac * (track.h - thumb_h);
-            let thumb = Rect::new(track.x, thumb_y, track.w, thumb_h);
-            self.scrollbar_thumb_rect = thumb;
-            canvas.fill_rounded_rect(thumb, 3.0 * scale, Rgba::new(0, 162, 255, 140));
-        } else {
-            self.scrollbar_thumb_rect = Rect::default();
-        }
+        self.scroll_y = out.scroll_y;
+        self.max_scroll_y = out.max_scroll_y;
+        self.scrollbar_track_rect = out.track;
+        self.scrollbar_thumb_rect = out.thumb;
 
         // ── Passe 2 (Vue données) : texte GDI ──
         draw_text_gdi(
@@ -926,172 +650,41 @@ impl AppState {
             mem_dc,
             self.fonts.button_12,
             TEXT_PRIMARY,
-            Rect::new(self.open_btn_rect.x + 4.0 * scale, self.open_btn_rect.y, self.open_btn_rect.w - 8.0 * scale, self.open_btn_rect.h),
-            "Open PKG",
+            Rect::new(self.open_btn_rect.x + 28.0 * scale, self.open_btn_rect.y, self.open_btn_rect.w - 36.0 * scale, self.open_btn_rect.h),
+            "Open game",
             DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
             &mut self.utf16_buf,
         );
         draw_text_gdi(mem_dc, self.fonts.button_12, TEXT_PRIMARY, self.about_btn_rect, "About", DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
 
-        draw_text_gdi(
-            mem_dc,
-            self.fonts.title_26,
-            TEXT_PRIMARY,
-            title_rect,
-            title_str,
-            DT_CENTER | DT_WORDBREAK | DT_NOPREFIX,
-            &mut self.utf16_buf,
-        );
-
-        let fpkg_fg = if info.is_fake_pkg {
-            Rgba::rgb(255, 152, 0)
-        } else {
-            Rgba::rgb(255, 255, 255)
-        };
-        draw_text_gdi(
-            mem_dc,
-            self.fonts.badge_11,
-            fpkg_fg,
-            badge1_rect,
-            fpkg_label.as_str(),
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-            &mut self.utf16_buf,
-        );
-        draw_text_gdi(
-            mem_dc,
-            self.fonts.badge_11,
-            BLUE_LIGHT,
-            badge2_rect,
-            cat_label,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-            &mut self.utf16_buf,
-        );
-
-        for (idx, (label, val)) in rows.iter().enumerate() {
-            let ry = grid_y + info_row_tops[idx];
-            let rh = info_row_heights[idx];
-            if ry + rh > left_panel.bottom() - 6.0 * scale {
-                break;
-            }
-            let single = rh <= row_h + 0.5 * scale;
-            let (text_y, text_h, flags) = if single {
-                (ry, rh, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX)
-            } else {
-                (ry + 5.0 * scale, rh - 10.0 * scale, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX)
-            };
+        for t in &out.texts {
+            let saved = t.clip.map(|r| {
+                let saved = SaveDC(mem_dc);
+                IntersectClipRect(
+                    mem_dc,
+                    r.x.floor() as i32,
+                    r.y.floor() as i32,
+                    r.right().ceil() as i32,
+                    r.bottom().ceil() as i32,
+                );
+                saved
+            });
+            let align = if t.center { DT_CENTER } else { DT_LEFT };
             draw_text_gdi(
                 mem_dc,
-                self.fonts.label_10,
-                TEXT_SECONDARY,
-                Rect::new(left_panel.x + l_pad_x, text_y, label_w, text_h),
-                label,
-                flags,
+                self.fonts.get(t.font),
+                t.color,
+                t.rect,
+                &t.text,
+                align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_NOCLIP,
                 &mut self.utf16_buf,
             );
-            let prepared = break_long_words(
-                mem_dc,
-                self.fonts.body_13,
-                val,
-                val_text_w,
-                &mut self.utf16_buf,
-            );
-            draw_text_gdi(
-                mem_dc,
-                self.fonts.body_13,
-                TEXT_PRIMARY,
-                Rect::new(val_box_x + 10.0 * scale, text_y, val_text_w, text_h),
-                &prepared,
-                flags,
-                &mut self.utf16_buf,
-            );
-        }
-
-        // En-tête Parameters
-        draw_text_gdi(
-            mem_dc,
-            self.fonts.section_14,
-            TEXT_PRIMARY,
-            Rect::new(right_panel.x + r_pad_x + 20.0 * scale, r_header_y, right_panel.w - 40.0 * scale, 22.0 * scale),
-            "Parameters",
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-            &mut self.utf16_buf,
-        );
-
-        // Table Parameters découpée sur `table_clip`
-        let saved = SaveDC(mem_dc);
-        IntersectClipRect(
-            mem_dc,
-            table_clip.x.floor() as i32,
-            table_clip.y.floor() as i32,
-            table_clip.right().ceil() as i32,
-            table_clip.bottom().ceil() as i32,
-        );
-
-        for row_idx in first_vis..last_vis {
-            let ry = table_clip.y + row_tops[row_idx] - self.scroll_y;
-            let rh = row_heights[row_idx];
-            if row_idx == 0 {
-                draw_text_gdi(
-                    mem_dc,
-                    self.fonts.badge_11,
-                    BLUE_LIGHT,
-                    Rect::new(table_clip.x + 6.0 * scale, ry, key_text_w, trow_h),
-                    "Parameter",
-                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-                    &mut self.utf16_buf,
-                );
-                draw_text_gdi(
-                    mem_dc,
-                    self.fonts.badge_11,
-                    BLUE_LIGHT,
-                    Rect::new(col2_x, ry, col2_w, trow_h),
-                    "Value",
-                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-                    &mut self.utf16_buf,
-                );
-            } else if let Some((key, val)) = info.sfo_params.get(row_idx - 1) {
-                let single = rh <= trow_h + 0.5 * scale;
-                let (text_y, text_h, flags) = if single {
-                    (ry, rh, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX)
-                } else {
-                    (ry + 4.0 * scale, rh - 8.0 * scale, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX)
-                };
-                let key_prep = break_long_words(
-                    mem_dc,
-                    self.fonts.mono_12,
-                    key,
-                    key_text_w,
-                    &mut self.utf16_buf,
-                );
-                draw_text_gdi(
-                    mem_dc,
-                    self.fonts.mono_12,
-                    BLUE_LIGHT,
-                    Rect::new(table_clip.x + 6.0 * scale, text_y, key_text_w, text_h),
-                    &key_prep,
-                    flags,
-                    &mut self.utf16_buf,
-                );
-                let formatted = format_val(val);
-                let val_prep = break_long_words(
-                    mem_dc,
-                    self.fonts.mono_12,
-                    &formatted,
-                    col2_w,
-                    &mut self.utf16_buf,
-                );
-                draw_text_gdi(
-                    mem_dc,
-                    self.fonts.mono_12,
-                    TEXT_PRIMARY,
-                    Rect::new(col2_x, text_y, col2_w, text_h),
-                    &val_prep,
-                    flags,
-                    &mut self.utf16_buf,
-                );
+            if let Some(saved) = saved {
+                RestoreDC(mem_dc, saved);
             }
         }
-
+        // Les panneaux suivants sont dessinés par-dessus ces textes
+        GdiFlush();
 
             // ── Overlays : panneau About et toast etoile ──
             if self.about_open {
@@ -1101,7 +694,7 @@ impl AppState {
                 let panel_y = pad_y + top_bar_h + 4.0 * scale;
                 let panel = Rect::new(panel_x, panel_y, panel_w, panel_h);
                 self.about_panel_rect = panel;
-                canvas.fill_rounded_rect(panel, 12.0 * scale, Rgba::new(8, 12, 28, 220));
+                canvas.fill_rounded_rect(panel, 12.0 * scale, Rgba::new(8, 12, 28, 250));
                 canvas.stroke_rounded_rect(panel, 12.0 * scale, 1.0 * scale, Rgba::new(0, 162, 255, 77));
                 draw_text_gdi(mem_dc, self.fonts.logo_16, TEXT_PRIMARY, Rect::new(panel.x + 12.0*scale, panel.y + 8.0*scale, panel.w - 24.0*scale, 20.0*scale), "FlowPKG (AeroPKG)", DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
                 draw_text_gdi(mem_dc, self.fonts.body_13, TEXT_SECONDARY, Rect::new(panel.x + 12.0*scale, panel.y + 32.0*scale, panel.w - 24.0*scale, 18.0*scale), &format!("Version: {}", env!("CARGO_PKG_VERSION")), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
@@ -1125,7 +718,7 @@ impl AppState {
                 let tx = wf - pad_x - tw;
                 let ty = hf - pad_y - th;
                 let toast = Rect::new(tx, ty, tw, th);
-                canvas.fill_rounded_rect(toast, 12.0 * scale, Rgba::new(8, 12, 28, 230));
+                canvas.fill_rounded_rect(toast, 12.0 * scale, Rgba::new(8, 12, 28, 250));
                 canvas.stroke_rounded_rect(toast, 12.0 * scale, 1.0 * scale, Rgba::new(0, 162, 255, 77));
                 draw_text_gdi(mem_dc, self.fonts.body_13, TEXT_PRIMARY, Rect::new(toast.x + 12.0*scale, toast.y + 8.0*scale, toast.w - 24.0*scale, 18.0*scale), "Enjoying FlowPKG? Star on GitHub!", DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
                 let sb = Rect::new(toast.x + 12.0*scale, toast.y + 40.0*scale, 90.0*scale, 28.0*scale);
@@ -1142,7 +735,6 @@ impl AppState {
                 draw_text_gdi(mem_dc, self.fonts.button_12, TEXT_PRIMARY, db, "Don't ask", DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, &mut self.utf16_buf);
             }
 
-        RestoreDC(mem_dc, saved);
         BitBlt(paint_dc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
     }
 }
@@ -1212,95 +804,6 @@ unsafe fn measure_singleline_width(
     (rc.right - rc.left) as f32
 }
 
-/// Découpe un mot trop large en morceaux qui tiennent dans `max_w`.
-unsafe fn split_word_to_width(
-    hdc: HDC,
-    font: HFONT,
-    word: &str,
-    max_w: f32,
-    utf16_buf: &mut Vec<u16>,
-) -> Vec<String> {
-    let mut parts: Vec<String> = Vec::new();
-    let mut cur = String::new();
-    for ch in word.chars() {
-        let mut trial = String::with_capacity(cur.len() + ch.len_utf8());
-        trial.push_str(&cur);
-        trial.push(ch);
-        if !cur.is_empty() && measure_singleline_width(hdc, font, &trial, utf16_buf) > max_w {
-            parts.push(std::mem::take(&mut cur));
-            cur.push(ch);
-        } else {
-            cur = trial;
-        }
-    }
-    if !cur.is_empty() {
-        parts.push(cur);
-    }
-    parts
-}
-
-/// Insère des sauts de ligne dans les mots plus larges que `max_w`, pour que
-/// `DrawTextW` (DT_WORDBREAK) affiche tout le texte au lieu de le tronquer.
-unsafe fn break_long_words(
-    hdc: HDC,
-    font: HFONT,
-    text: &str,
-    max_w: f32,
-    utf16_buf: &mut Vec<u16>,
-) -> String {
-    let max_w = max_w.max(1.0);
-    let mut out = String::with_capacity(text.len() + 8);
-    for (li, line) in text.split('\n').enumerate() {
-        if li > 0 {
-            out.push('\n');
-        }
-        let mut first = true;
-        for word in line.split(' ').filter(|w| !w.is_empty()) {
-            let pieces = if measure_singleline_width(hdc, font, word, utf16_buf) > max_w {
-                split_word_to_width(hdc, font, word, max_w, utf16_buf)
-            } else {
-                vec![word.to_string()]
-            };
-            if !first {
-                out.push(' ');
-            }
-            out.push_str(&pieces.join("\n"));
-            first = false;
-        }
-    }
-    out
-}
-
-unsafe fn measure_wrapped_text_height(
-    hdc: HDC,
-    font: HFONT,
-    text: &str,
-    max_w: f32,
-    utf16_buf: &mut Vec<u16>,
-) -> f32 {
-    utf16_buf.clear();
-    utf16_buf.extend(text.encode_utf16());
-    if utf16_buf.is_empty() {
-        return 0.0;
-    }
-    let old = SelectObject(hdc, font as HGDIOBJ);
-    let mut rc = RECT {
-        left: 0,
-        top: 0,
-        right: max_w.round().max(40.0) as i32,
-        bottom: 0,
-    };
-    DrawTextW(
-        hdc,
-        utf16_buf.as_ptr(),
-        utf16_buf.len() as i32,
-        &mut rc,
-        DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX,
-    );
-    SelectObject(hdc, old);
-    (rc.bottom - rc.top) as f32
-}
-
 // ─── Boîte de dialogue native chargée à la demande (comdlg32.dll) ─────────────
 
 #[repr(C)]
@@ -1354,10 +857,8 @@ unsafe fn handle_drop_files(state: &mut AppState, hdrop: *mut c_void) {
                 let mut buf = vec![0u16; len as usize + 1];
                 drag_query_file(hdrop, i, buf.as_mut_ptr(), buf.len() as u32);
                 let path = PathBuf::from(String::from_utf16_lossy(&buf[..len as usize]));
-                if is_pkg(&path) {
-                    state.load_pkg(&path);
-                    break;
-                }
+                state.load_pkg(&path);
+                break;
             }
         }
         drag_finish(hdrop);
@@ -1381,10 +882,11 @@ unsafe fn open_pkg_dialog(hwnd: HWND) -> Option<PathBuf> {
     };
     let get_open_file_name: GetOpenFileNameFn = std::mem::transmute(proc_ptr);
 
-    let filter: Vec<u16> = "PKG (*.pkg)\0*.pkg\0All (*.*)\0*.*\0\0"
+    let patterns = game::EXTENSIONS.iter().map(|e| format!("*.{e}")).collect::<Vec<_>>().join(";");
+    let filter: Vec<u16> = format!("Games\0{patterns}\0All files (*.*)\0*.*\0\0")
         .encode_utf16()
         .collect();
-    let title: Vec<u16> = "Open a PS4 PKG\0".encode_utf16().collect();
+    let title: Vec<u16> = "Open a game file\0".encode_utf16().collect();
     let mut file_buf = vec![0u16; 1024];
 
     const OFN_FILEMUSTEXIST: u32 = 0x0000_1000;
@@ -1506,13 +1008,6 @@ fn wide_cstr(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn is_pkg(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.eq_ignore_ascii_case("pkg"))
-        .unwrap_or(false)
-}
-
 // ─── Procédure de fenêtre Win32 ───────────────────────────────────────────────
 
 #[inline]
@@ -1608,7 +1103,7 @@ unsafe extern "system" fn wnd_proc(
             if wparam == TIMER_ANIM_ID && !state.dialog_open && IsIconic(hwnd) == 0 {
                 let mut expired = false;
                 if let Some((_, when)) = &state.error {
-                    if when.elapsed() >= Duration::from_secs(4) {
+                    if when.elapsed() >= Duration::from_secs(8) {
                         expired = true;
                     }
                 }
@@ -1841,7 +1336,7 @@ pub fn run() {
     let initial = std::env::args()
         .skip(1)
         .map(PathBuf::from)
-        .find(|p| p.is_file() && is_pkg(p));
+        .find(|p| p.exists());
 
     unsafe {
         enable_dpi_awareness();

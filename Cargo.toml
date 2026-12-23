@@ -1,8 +1,8 @@
 [package]
 name = "flowpkg"
-version = "1.0.6"
+version = "1.1.0"
 edition = "2021"
-description = "FlowPKG (AeroPKG) — PS4 Package Viewer"
+description = "FlowPKG (AeroPKG) — Game file viewer"
 license = "MIT"
 
 [features]
@@ -11,6 +11,8 @@ portable = []
 
 [dependencies]
 png = "0.18"
+chd = "0.4"
+jpeg-decoder = { version = "0.3", default-features = false }
 fontdue = "0.9"
 minifb = { version = "0.27", default-features = false, features = ["x11"] }
 rfd = "0.15"

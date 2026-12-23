@@ -2,7 +2,7 @@
   <img src="assets/logo_readme.png" width="220" alt="FlowPKG logo">
 </p>
 
-<h1 align="center">FlowPKG (AeroPKG) — PS4 Package Viewer</h1>
+<h1 align="center">FlowPKG (AeroPKG) — Game File Viewer</h1>
 
 <p align="center">
   <a href="https://github.com/Ziad-Yousfi/FlowPKG/releases/latest"><img src="https://img.shields.io/github/v/release/Ziad-Yousfi/FlowPKG?label=release&color=0070d1" alt="Latest release"></a>
@@ -18,7 +18,7 @@
 
 ## English
 
-AeroPKG (also known internally as FlowPKG) is a desktop application written in **Rust** to analyze and display metadata from PlayStation 4 `.pkg` files.
+AeroPKG (also known internally as FlowPKG) is a desktop application written in **Rust** to analyze and display metadata from PlayStation, Nintendo, Sega Saturn and Xbox game files.
 
 It uses a dark interface inspired by the PS4 UI and extracts key information without loading entire large files into memory. It runs on Windows (native Win32 + GDI) as well as Linux and macOS (portable framebuffer interface with bundled fonts).
 
@@ -37,6 +37,29 @@ It uses a dark interface inspired by the PS4 UI and extracts key information wit
 * **Automatic updates (Windows)**: At startup, FlowPKG checks GitHub Releases. If a newer version exists, it asks the user and installs it automatically.
 * **Command line**: Pass a `.pkg` file as an argument. Drag & drop is also supported on Windows.
 * **Windows Explorer integration**: Context menu `.reg` files are provided.
+
+### 🎮 Supported platforms
+
+The platform is detected from the file contents, not its extension. ROMs inside a `.zip` are read directly (256 MB maximum).
+
+| Platform | Formats |
+| --- | --- |
+| PS1, PS2 | `.bin/.cue`, `.iso`, `.img`, `.chd`, `.cso`, `.pbp` |
+| PS3 | `.iso`, `.pkg`, folder |
+| PS4, PS5 | `.pkg`, `.ffpkg`, exFAT, zstd, folder |
+| PSP | `.iso`, `.cso`, `.pbp`, `.pkg` |
+| NES, SNES, N64 | `.nes`, `.fds`, `.sfc`, `.smc`, `.z64`, `.v64`, `.n64` |
+| Game Boy, Color, Advance, DS | `.gb`, `.gbc`, `.gba`, `.nds` |
+| GameCube, Wii | `.iso`, `.gcm`, `.wbfs`, `.rvz`, `.wia`, `.ciso`, `.wad` |
+| Wii U | `.wud`, `.wux`, `.wua`, `.rpx`, folder |
+| Switch | `.nsp`, `.nsz`, `.xci`, `.xcz`, `.nro` |
+| Saturn | `.bin/.cue`, `.iso`, `.chd` |
+| Xbox, Xbox 360 | `.iso`, `.xbe`, `.xex`, STFS packages |
+| Xbox One / Series X\|S | `.xvc`, `.msixvc`, `.msix`, `.appx` |
+
+Nothing is decrypted: for encrypted formats (Switch, Wii U, Xbox One / Series, PS3 PKG), the title often comes from the file name and the icon is not always available.
+
+**Custom logos**: put a PNG at `logos/<id>.png` next to the executable to replace a platform's emblem and name. IDs: `ps1`, `ps2`, `ps3`, `ps4`, `ps5`, `psp`, `nes`, `snes`, `n64`, `gamecube`, `wii`, `wiiu`, `switch`, `gb`, `gbc`, `gba`, `ds`, `saturn`, `xbox`, `xbox360`, `xboxseries`.
 
 ### 📦 Download
 
@@ -66,6 +89,7 @@ Get the latest version from the [Releases page](https://github.com/Ziad-Yousfi/F
 Rust crates are listed in `Cargo.toml`:
 * `windows-sys` (Win32 window, GDI text, DIBSection, drag & drop, WinHTTP) — Windows only
 * `minifb`, `fontdue`, `rfd` (window, text rendering, file dialog) — Linux, macOS and portable mode
+* `chd` (CHD images), `jpeg-decoder` (Switch icons)
 * `png` (PNG decoding for `icon0.png` and the app logo)
 
 #### Windows: easy build (portable MinGW-w64, no admin rights)
@@ -106,7 +130,7 @@ The executable is written to `target\release\flowpkg.exe`.
 cargo build --release
 ```
 
-The executable is `target/release/flowpkg`. Pass a `.pkg` file as an argument or click **Open PKG**:
+The executable is `target/release/flowpkg`. Pass a `.pkg` file as an argument or click **Open game**:
 
 ```bash
 ./target/release/flowpkg path/to/game.pkg
@@ -145,6 +169,10 @@ git push origin v1.0.1
 * `src/updater.rs`: Update check and automatic installation via GitHub Releases (WinHTTP, Windows only).
 * `src/render.rs`: Minimal-RAM 2D software rasterizer (animated "Flow" background, glass panels, vector icons, PNG decoding).
 * `src/pkg_parser.rs`: Streaming binary parsing of the `.pkg` header, entry table, `param.sfo` and `icon0.png`.
+* `src/game.rs`: Detects and reads game files from every platform.
+* `src/source.rs`: Disc image access (file, CSO, CHD, ISO 9660, XDVDFS).
+* `src/platform.rs`: Platforms and emblems.
+* `src/view.rs`: Game view shared by both interfaces.
 * `src/sfo_parser.rs`: Parser for the internal SFO format (key/value metadata).
 * `assets/`: Logo, icons, bundled fonts (Roboto, Apache 2.0) and Linux desktop entry.
 * `packaging/`: macOS `Info.plist` and Flatpak manifest.

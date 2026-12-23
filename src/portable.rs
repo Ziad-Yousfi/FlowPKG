@@ -13,15 +13,15 @@ use std::time::Instant;
 use fontdue::{Font, FontSettings};
 use minifb::{Key, MouseButton, MouseMode, Window, WindowOptions};
 
-use crate::pkg_parser::{format_file_size, PKGInfo, PKGParser};
+use crate::game;
+use crate::pkg_parser::PKGInfo;
+use crate::platform::Platform;
 use crate::render::{decode_png_icon, Canvas, DecodedIcon, FlowScratch, Particle, Rect, Rgba};
-use crate::sfo_parser::SfoValue;
 use crate::updater_unix;
+use crate::view::{self, FontId};
 
-const BG_DEEP_BLUE: Rgba = Rgba::rgb(0, 48, 135);
 const BLUE_ACCENT: Rgba = Rgba::rgb(0, 112, 209);
 const BLUE_ACCENT_HOVER: Rgba = Rgba::rgb(20, 132, 230);
-const BLUE_LIGHT: Rgba = Rgba::rgb(0, 162, 255);
 const TEXT_PRIMARY: Rgba = Rgba::rgb(232, 234, 237);
 const TEXT_SECONDARY: Rgba = Rgba::rgb(139, 146, 165);
 const RED_ERROR: Rgba = Rgba::rgb(239, 83, 80);
@@ -169,10 +169,6 @@ fn wrap_text(face: &mut Face, text: &str, max_w: f32) -> Vec<String> {
     lines
 }
 
-fn text_height(face: &mut Face, text: &str, max_w: f32) -> f32 {
-    wrap_text(face, text, max_w).len() as f32 * face.line_h
-}
-
 /// Dessine un texte (retour à la ligne automatique) dans `rect`.
 fn draw_paragraph(
     face: &mut Face,
@@ -251,35 +247,37 @@ impl Fonts {
             Font::from_bytes(FONT_BOLD, FontSettings::default()).expect("police Roboto-Bold"),
         );
         Self {
-            title: Face::new(bold.clone(), 34.0),
+            title: Face::new(bold.clone(), 28.0),
             heading: Face::new(regular.clone(), 24.0),
             logo: Face::new(bold.clone(), 21.0),
             section: Face::new(bold.clone(), 19.0),
-            body: Face::new(regular.clone(), 17.0),
+            body: Face::new(regular.clone(), 15.0),
             button: Face::new(bold.clone(), 15.0),
-            badge: Face::new(bold.clone(), 15.0),
-            label: Face::new(bold.clone(), 13.0),
-            mono: Face::new(regular.clone(), 16.0),
+            badge: Face::new(bold.clone(), 13.0),
+            label: Face::new(bold.clone(), 11.0),
+            mono: Face::new(regular.clone(), 14.0),
+        }
+    }
+
+    fn face(&mut self, id: FontId) -> &mut Face {
+        match id {
+            FontId::Title => &mut self.title,
+            FontId::Section => &mut self.section,
+            FontId::Body => &mut self.body,
+            FontId::Label => &mut self.label,
+            FontId::Badge => &mut self.badge,
+            FontId::Mono => &mut self.mono,
         }
     }
 }
 
-fn format_val(val: &SfoValue) -> String {
-    match val {
-        SfoValue::Int(v) => format!("{v}  (0x{v:08X})"),
-        SfoValue::Str(s) | SfoValue::Hex(s) => s.to_string(),
+impl view::Measure for Fonts {
+    fn width(&mut self, font: FontId, text: &str) -> f32 {
+        self.face(font).width(text)
     }
-}
-
-fn is_pkg(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.eq_ignore_ascii_case("pkg"))
-        .unwrap_or(false)
-}
-
-fn dash(s: &str) -> &str {
-    if s.is_empty() { "—" } else { s }
+    fn line_h(&mut self, font: FontId) -> f32 {
+        self.face(font).line_h
+    }
 }
 
 enum UpdateEvent {
@@ -291,7 +289,7 @@ enum UpdateEvent {
 // ─── État de l'application ────────────────────────────────────────────────────
 
 struct App {
-    parser: PKGParser,
+    platform_logo: Option<DecodedIcon>,
     info: Option<PKGInfo>,
     icon: Option<DecodedIcon>,
     error: Option<String>,
@@ -336,7 +334,7 @@ impl App {
             }
         });
         Self {
-            parser: PKGParser::new(),
+            platform_logo: None,
             info: None,
             icon: None,
             error: None,
@@ -430,9 +428,10 @@ impl App {
     fn load_pkg(&mut self, path: &Path) {
         self.scroll_y = 0.0;
         self.max_scroll_y = 0.0;
-        match self.parser.parse(path) {
+        match game::load(path) {
             Ok(mut info) => {
                 self.icon = info.icon_data.take().and_then(|b| decode_png_icon(&b));
+                self.platform_logo = Platform::from_code(&info.platform).and_then(Platform::load_custom_logo);
                 self.error = None;
                 self.info = Some(info);
             }
@@ -489,7 +488,7 @@ impl App {
         }
 
         let btn_h = 30.0;
-        let open_w = 114.0;
+        let open_w = 126.0;
         let about_w = 74.0;
         let gap = 6.0;
         let mut right = wf - pad_x - 6.0;
@@ -499,7 +498,6 @@ impl App {
 
         self.open_btn = open_rect;
         self.about_btn = about_rect;
-        let btn_rect = open_rect;
 
         let hover_open = mouse.map(|(mx, my)| open_rect.contains(mx, my)).unwrap_or(false);
         canvas.fill_rounded_rect(open_rect, 8.0, if hover_open { BLUE_ACCENT_HOVER } else { BLUE_ACCENT });
@@ -543,8 +541,8 @@ impl App {
             draw_line_vcenter(
                 &mut fonts.button,
                 &mut canvas,
-                Rect::new(self.open_btn.x + 4.0, self.open_btn.y, self.open_btn.w - 8.0, self.open_btn.h),
-                "Open PKG",
+                Rect::new(self.open_btn.x + 28.0, self.open_btn.y, self.open_btn.w - 36.0, self.open_btn.h),
+                "Open game",
                 TEXT_PRIMARY,
                 Align::Center,
                 None,
@@ -578,7 +576,7 @@ impl App {
                     &mut fonts.heading,
                     &mut canvas,
                     Rect::new(content_rect.x, cy - 24.0, content_rect.w, 32.0),
-                    "Drop a .pkg file here",
+                    "Open a game file",
                     TEXT_PRIMARY,
                     Align::Center,
                     None,
@@ -587,7 +585,7 @@ impl App {
                     &mut fonts.body,
                     &mut canvas,
                     Rect::new(content_rect.x, cy + 14.0, content_rect.w, 26.0),
-                    "or use the \"Open PKG\" button",
+                    "PlayStation, Nintendo, Sega Saturn and Xbox",
                     TEXT_SECONDARY,
                     Align::Center,
                     None,
@@ -652,409 +650,34 @@ impl App {
         draw_line_vcenter(
             &mut fonts.button,
             &mut canvas,
-            Rect::new(self.open_btn.x + 4.0, self.open_btn.y, self.open_btn.w - 8.0, self.open_btn.h),
-            "Open PKG",
+            Rect::new(self.open_btn.x + 28.0, self.open_btn.y, self.open_btn.w - 36.0, self.open_btn.h),
+            "Open game",
             TEXT_PRIMARY,
             Align::Center,
             None,
         );
         draw_line_vcenter(&mut fonts.button, &mut canvas, self.about_btn, "About", TEXT_PRIMARY, Align::Center, None);
 
-        let info = self.info.as_ref().unwrap();
-
-        let spacing = 14.0;
-        let left_w = ((content_rect.w - spacing) * 5.0 / 9.0).max(320.0);
-        let right_w = (content_rect.w - spacing - left_w).max(280.0);
-        let left_panel = Rect::new(content_rect.x, content_rect.y, left_w, content_rect.h);
-        let right_panel = Rect::new(
-            content_rect.x + left_w + spacing,
-            content_rect.y,
-            right_w,
-            content_rect.h,
-        );
-        canvas.draw_glass_frame(left_panel, 14.0, 1.0);
-        canvas.draw_glass_frame(right_panel, 14.0, 1.0);
-
-        // Panneau gauche
-        let l_pad_x = 18.0;
-        let l_pad_y = 16.0;
-        let l_inner_w = left_panel.w - 2.0 * l_pad_x;
-        let icon_side = (420.0_f32)
-            .min(l_inner_w)
-            .min((left_panel.h - 210.0).max(140.0));
-        let icon_frame = Rect::new(
-            left_panel.x + (left_panel.w - icon_side) * 0.5,
-            left_panel.y + l_pad_y,
-            icon_side,
-            icon_side,
-        );
-        canvas.fill_rounded_rect(icon_frame, 16.0, Rgba::new(0, 18, 50, 140));
-        canvas.stroke_rounded_rect(icon_frame, 16.0, 2.0, Rgba::new(0, 112, 209, 64));
-        if let Some(icon) = &self.icon {
-            let inner = icon_frame.shrink(12.0);
-            let iw = icon.width as f32;
-            let ih = icon.height as f32;
-            let img_scale = (inner.w / iw).min(inner.h / ih).min(1.0);
-            let dw = iw * img_scale;
-            let dh = ih * img_scale;
-            let dst = Rect::new(
-                inner.x + (inner.w - dw) * 0.5,
-                inner.y + (inner.h - dh) * 0.5,
-                dw,
-                dh,
-            );
-            canvas.draw_icon_bilinear(icon, dst);
-        } else {
-            canvas.draw_gamepad_icon(
-                icon_frame.x + icon_frame.w * 0.5,
-                icon_frame.y + icon_frame.h * 0.5,
-                28.0,
-                TEXT_PRIMARY,
-            );
-        }
-
-        let title_str = if info.title.is_empty() {
-            "Unknown title"
-        } else {
-            info.title.as_ref()
-        };
-        let title_y = icon_frame.bottom() + 10.0;
-        let title_h = text_height(&mut fonts.title, title_str, l_inner_w).min(104.0);
-        let title_rect = Rect::new(left_panel.x + l_pad_x, title_y, l_inner_w, title_h);
-        draw_paragraph(
-            &mut fonts.title,
+        let out = view::draw(
             &mut canvas,
-            title_rect,
-            title_str,
-            TEXT_PRIMARY,
-            Align::Center,
-            false,
-            Some(title_rect),
+            fonts,
+            view::ViewIn {
+                info: self.info.as_ref().unwrap(),
+                icon: self.icon.as_ref(),
+                logo: self.platform_logo.as_ref(),
+                area: content_rect,
+                scale: 1.0,
+                scroll_y: self.scroll_y,
+            },
         );
-
-        let fpkg_base = if info.is_fake_pkg { "FPKG" } else { "Retail PKG" };
-        let fpkg_label = if info.platform.as_ref() == "PS5" {
-            "PS5".to_string()
-        } else if info.platform.is_empty() {
-            fpkg_base.to_string()
-        } else {
-            format!("{} • {}", info.platform, fpkg_base)
-        };
-        let cat_label = if !info.category_name.is_empty() {
-            info.category_name.as_ref()
-        } else if !info.category.is_empty() {
-            info.category.as_ref()
-        } else {
-            "—"
-        };
-        let badge_pad_x = 14.0;
-        let badge_h = 22.0;
-        let badge1_w = fonts.badge.width(fpkg_label.as_str()) + 2.0 * badge_pad_x;
-        let badge2_w = fonts.badge.width(cat_label) + 2.0 * badge_pad_x;
-        let badge_gap = 8.0;
-        let badges_total_w = badge1_w + badge_gap + badge2_w;
-        let badges_y = title_rect.bottom() + 6.0;
-        let badge1_rect = Rect::new(
-            left_panel.x + (left_panel.w - badges_total_w) * 0.5,
-            badges_y,
-            badge1_w,
-            badge_h,
-        );
-        let badge2_rect = Rect::new(badge1_rect.right() + badge_gap, badges_y, badge2_w, badge_h);
-        if info.is_fake_pkg {
-            canvas.fill_rounded_rect(badge1_rect, 6.0, Rgba::new(255, 152, 0, 31));
-            canvas.stroke_rounded_rect(badge1_rect, 6.0, 1.0, Rgba::new(255, 152, 0, 77));
-        } else {
-            canvas.fill_rounded_rect(badge1_rect, 6.0, BG_DEEP_BLUE);
+        for t in &out.texts {
+            let align = if t.center { Align::Center } else { Align::Left };
+            draw_line_vcenter(fonts.face(t.font), &mut canvas, t.rect, &t.text, t.color, align, t.clip);
         }
-        canvas.fill_rounded_rect(badge2_rect, 6.0, Rgba::new(0, 80, 176, 46));
-        canvas.stroke_rounded_rect(badge2_rect, 6.0, 1.0, Rgba::new(0, 162, 255, 64));
-        let fpkg_fg = if info.is_fake_pkg {
-            Rgba::rgb(255, 152, 0)
-        } else {
-            Rgba::rgb(255, 255, 255)
-        };
-        draw_line_vcenter(
-            &mut fonts.badge,
-            &mut canvas,
-            badge1_rect,
-            fpkg_label.as_str(),
-            fpkg_fg,
-            Align::Center,
-            None,
-        );
-        draw_line_vcenter(
-            &mut fonts.badge,
-            &mut canvas,
-            badge2_rect,
-            cat_label,
-            BLUE_LIGHT,
-            Align::Center,
-            None,
-        );
-
-        let grid_y = badge1_rect.bottom() + 10.0;
-        let label_w = 110.0;
-        let row_gap = 5.0;
-        let row_h = 24.0;
-        let val_box_x = left_panel.x + l_pad_x + label_w + 8.0;
-        let val_box_w = (l_inner_w - label_w - 8.0).max(80.0);
-        let val_text_w = (val_box_w - 20.0).max(40.0);
-        let size_str = format_file_size(info.file_size);
-        let rows: [(&str, &str); 5] = [
-            ("CONTENT ID", dash(&info.content_id)),
-            ("REGION", dash(&info.region)),
-            ("VERSION", dash(&info.app_version)),
-            ("FIRMWARE", dash(&info.firmware_version)),
-            ("SIZE", &size_str),
-        ];
-        let mut info_tops = [0.0_f32; 5];
-        let mut info_heights = [0.0_f32; 5];
-        let mut info_cursor = 0.0_f32;
-        for (i, (_, val)) in rows.iter().enumerate() {
-            let th = text_height(&mut fonts.body, val, val_text_w);
-            let rh = if th <= fonts.body.line_h * 1.2 {
-                row_h
-            } else {
-                (th + 8.0).max(row_h)
-            };
-            info_tops[i] = info_cursor;
-            info_heights[i] = rh;
-            info_cursor += rh + row_gap;
-        }
-        for i in 0..5 {
-            let ry = grid_y + info_tops[i];
-            let rh = info_heights[i];
-            if ry + rh > left_panel.bottom() - 6.0 {
-                break;
-            }
-            canvas.fill_rounded_rect(
-                Rect::new(val_box_x, ry, val_box_w, rh),
-                5.0,
-                Rgba::new(0, 48, 135, 31),
-            );
-        }
-        for (i, (label, val)) in rows.iter().enumerate() {
-            let ry = grid_y + info_tops[i];
-            let rh = info_heights[i];
-            if ry + rh > left_panel.bottom() - 6.0 {
-                break;
-            }
-            let single = rh <= row_h + 0.5;
-            let (ty, th) = if single {
-                (ry + (rh - fonts.label.line_h) * 0.5, rh)
-            } else {
-                (ry + 4.0, rh - 8.0)
-            };
-            fonts.label.draw(
-                &mut canvas,
-                left_panel.x + l_pad_x,
-                ty + if single { 0.0 } else { (fonts.body.line_h - fonts.label.line_h) * 0.5 },
-                label,
-                TEXT_SECONDARY,
-                None,
-            );
-            draw_paragraph(
-                &mut fonts.body,
-                &mut canvas,
-                Rect::new(val_box_x + 10.0, ty, val_text_w, th),
-                val,
-                TEXT_PRIMARY,
-                Align::Left,
-                false,
-                None,
-            );
-        }
-
-        // Panneau droit (Parameters)
-        let r_pad_x = 14.0;
-        let r_pad_y = 12.0;
-        let r_header_y = right_panel.y + r_pad_y;
-        canvas.draw_gear_icon(
-            right_panel.x + r_pad_x + 7.0,
-            r_header_y + 10.0,
-            6.5,
-            TEXT_PRIMARY,
-        );
-        draw_line_vcenter(
-            &mut fonts.section,
-            &mut canvas,
-            Rect::new(
-                right_panel.x + r_pad_x + 20.0,
-                r_header_y,
-                (right_panel.w - 40.0).max(40.0),
-                22.0,
-            ),
-            "Parameters",
-            TEXT_PRIMARY,
-            Align::Left,
-            None,
-        );
-
-        let table_top = r_header_y + 28.0;
-        let table_bottom = right_panel.bottom() - r_pad_y;
-        let scrollbar_w = 6.0;
-        let table_left = right_panel.x + r_pad_x;
-        let table_w = (right_panel.w - 2.0 * r_pad_x - scrollbar_w - 4.0).max(160.0);
-        let table_clip = Rect::new(
-            table_left,
-            table_top,
-            table_w,
-            (table_bottom - table_top).max(40.0),
-        );
-        let trow_h = 26.0;
-        let total_rows = 1 + info.sfo_params.len();
-        let col_gap = 14.0;
-        let col1_w = (table_clip.w * 0.44).clamp(110.0, 230.0);
-        let col2_x = table_clip.x + col1_w + col_gap;
-        let col2_w = (table_clip.w - col1_w - col_gap - 6.0).max(60.0);
-        let key_text_w = (col1_w - 6.0).max(40.0);
-
-        let formatted_vals: Vec<String> = info
-            .sfo_params
-            .iter()
-            .map(|(_, v)| format_val(v))
-            .collect();
-        let mut row_tops: Vec<f32> = Vec::with_capacity(total_rows);
-        let mut row_heights: Vec<f32> = Vec::with_capacity(total_rows);
-        row_tops.push(0.0);
-        row_heights.push(trow_h);
-        let mut rows_cursor = trow_h;
-        for (i, (key, _)) in info.sfo_params.iter().enumerate() {
-            let kh = text_height(&mut fonts.mono, key, key_text_w);
-            let vh = text_height(&mut fonts.mono, &formatted_vals[i], col2_w);
-            let rh = (kh.max(vh) + 8.0).max(trow_h);
-            row_tops.push(rows_cursor);
-            row_heights.push(rh);
-            rows_cursor += rh;
-        }
-        let total_h = rows_cursor;
-        self.max_scroll_y = (total_h - table_clip.h).max(0.0);
-        self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll_y);
-
-        let view_top = self.scroll_y;
-        let view_bottom = self.scroll_y + table_clip.h;
-        let mut first_vis = total_rows;
-        let mut last_vis = total_rows;
-        for row_idx in 0..total_rows {
-            let top = row_tops[row_idx];
-            let bottom = top + row_heights[row_idx];
-            if bottom <= view_top {
-                continue;
-            }
-            if top >= view_bottom {
-                break;
-            }
-            if first_vis == total_rows {
-                first_vis = row_idx;
-            }
-            last_vis = row_idx + 1;
-        }
-
-        for row_idx in first_vis..last_vis {
-            if row_idx % 2 == 1 {
-                let ry = table_clip.y + row_tops[row_idx] - self.scroll_y;
-                canvas.fill_rect_clipped(
-                    Rect::new(table_clip.x, ry, table_clip.w, row_heights[row_idx]),
-                    table_clip,
-                    Rgba::new(255, 255, 255, 10),
-                );
-            }
-        }
-
-        let track = Rect::new(
-            table_clip.right() + 4.0,
-            table_clip.y,
-            scrollbar_w,
-            table_clip.h,
-        );
-        self.scroll_track = track;
-        if self.max_scroll_y > 0.0 {
-            canvas.fill_rounded_rect(track, 3.0, Rgba::new(255, 255, 255, 14));
-            let thumb_h = (track.h * (table_clip.h / total_h))
-                .max(24.0)
-                .min(track.h);
-            let frac = self.scroll_y / self.max_scroll_y;
-            let thumb_y = track.y + frac * (track.h - thumb_h);
-            let thumb = Rect::new(track.x, thumb_y, track.w, thumb_h);
-            self.scroll_thumb = thumb;
-            canvas.fill_rounded_rect(thumb, 3.0, Rgba::new(0, 162, 255, 140));
-        } else {
-            self.scroll_thumb = Rect::default();
-        }
-
-        for row_idx in first_vis..last_vis {
-            let ry = table_clip.y + row_tops[row_idx] - self.scroll_y;
-            let rh = row_heights[row_idx];
-            if row_idx == 0 {
-                draw_line_vcenter(
-                    &mut fonts.badge,
-                    &mut canvas,
-                    Rect::new(table_clip.x + 6.0, ry, key_text_w, trow_h),
-                    "Parameter",
-                    BLUE_LIGHT,
-                    Align::Left,
-                    Some(table_clip),
-                );
-                draw_line_vcenter(
-                    &mut fonts.badge,
-                    &mut canvas,
-                    Rect::new(col2_x, ry, col2_w, trow_h),
-                    "Value",
-                    BLUE_LIGHT,
-                    Align::Left,
-                    Some(table_clip),
-                );
-            } else if let Some((key, _)) = info.sfo_params.get(row_idx - 1) {
-                let single = rh <= trow_h + 0.5;
-                let (content_y, content_h) = if single {
-                    (ry, rh)
-                } else {
-                    (ry + 4.0, rh - 8.0)
-                };
-                if single {
-                    draw_line_vcenter(
-                        &mut fonts.mono,
-                        &mut canvas,
-                        Rect::new(table_clip.x + 6.0, content_y, key_text_w, content_h),
-                        key,
-                        BLUE_LIGHT,
-                        Align::Left,
-                        Some(table_clip),
-                    );
-                    draw_line_vcenter(
-                        &mut fonts.mono,
-                        &mut canvas,
-                        Rect::new(col2_x, content_y, col2_w, content_h),
-                        &formatted_vals[row_idx - 1],
-                        TEXT_PRIMARY,
-                        Align::Left,
-                        Some(table_clip),
-                    );
-                } else {
-                    draw_paragraph(
-                        &mut fonts.mono,
-                        &mut canvas,
-                        Rect::new(table_clip.x + 6.0, content_y, key_text_w, content_h),
-                        key,
-                        BLUE_LIGHT,
-                        Align::Left,
-                        false,
-                        Some(table_clip),
-                    );
-                    draw_paragraph(
-                        &mut fonts.mono,
-                        &mut canvas,
-                        Rect::new(col2_x, content_y, col2_w, content_h),
-                        &formatted_vals[row_idx - 1],
-                        TEXT_PRIMARY,
-                        Align::Left,
-                        false,
-                        Some(table_clip),
-                    );
-                }
-            }
-        }
+        self.scroll_y = out.scroll_y;
+        self.max_scroll_y = out.max_scroll_y;
+        self.scroll_track = out.track;
+        self.scroll_thumb = out.thumb;
     }
 }
 
@@ -1080,7 +703,7 @@ pub fn run() {
     let initial = std::env::args()
         .skip(1)
         .map(PathBuf::from)
-        .find(|p| p.is_file() && is_pkg(p));
+        .find(|p| p.exists());
 
     let mut app = App::new();
     if let Some(p) = &initial {
@@ -1101,7 +724,10 @@ pub fn run() {
     // Rendu hors écran pour vérifier l'interface sans fenêtre :
     // FLOWPKG_RENDER_FRAME=sortie.png flowpkg fichier.pkg
     if let Ok(out_path) = std::env::var("FLOWPKG_RENDER_FRAME") {
-        let (w, h) = (1200i32, 750i32);
+        let (w, h) = std::env::var("FLOWPKG_RENDER_SIZE")
+            .ok()
+            .and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))))
+            .unwrap_or((1200i32, 750i32));
         let mut pixels = vec![0u32; (w * h) as usize];
         app.render(&mut pixels, w, h, &mut fonts, None);
         save_png(&out_path, &pixels, w as u32, h as u32);
@@ -1187,12 +813,13 @@ pub fn run() {
                         .spawn();
                 } else if app.open_btn.contains(mx, my) {
                     let path = rfd::FileDialog::new()
-                        .add_filter("PKG", &["pkg"])
-                        .set_title("Open a PS4/PS5 PKG")
+                        .add_filter("Games", game::EXTENSIONS)
+                        .add_filter("All files", &["*"])
+                        .set_title("Open a game file")
                         .pick_file()
                         .or_else(|| {
                             rfd::FileDialog::new()
-                                .set_title("Open a PS4/PS5 dump folder")
+                                .set_title("Open a game dump folder")
                                 .pick_folder()
                         });
                     if let Some(path) = path {

@@ -67,6 +67,11 @@ pub struct PKGInfo {
     pub category: Box<str>,
     pub category_name: Box<str>,
     pub is_fake_pkg: bool, // FPKG ou PKG officiel
+
+    // Présentation (remplis par `game::load`)
+    pub file_name: Box<str>,
+    pub format: Box<str>,
+    pub details: Vec<(Box<str>, Box<str>)>,
 }
 
 #[derive(Debug, Clone)]
